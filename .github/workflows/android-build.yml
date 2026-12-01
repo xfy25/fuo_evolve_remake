@@ -129,3 +129,14 @@ jobs:
           path: androidApp/build/outputs/apk/debug/*.apk
           archive: false
           if-no-files-found: error
+
+      # The post-job save of actions/cache never fired for this key, so every
+      # run generated a fresh debug keystore and every APK had a new signature.
+      # Save explicitly once the build has created the file.
+      - name: Persist debug keystore
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
