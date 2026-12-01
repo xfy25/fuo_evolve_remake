@@ -92,8 +92,15 @@ class KotlinProviderRepository :
     override suspend fun searchAll(keyword: String, providerId: String?): ProviderSearchResults {
         initialize()
         val results = selectedProviders(providerId).map { it.search(keyword) }
+        val tracks = results.flatMap { it.tracks }.distinctBy { it.id }
+        if (tracks.isNotEmpty()) {
+            AppLogger.i(
+                "SearchCover",
+                "tracks=${tracks.size} withCover=${tracks.count { !it.coverUrl.isNullOrBlank() }}",
+            )
+        }
         return ProviderSearchResults(
-            tracks = results.flatMap { it.tracks }.distinctBy { it.id },
+            tracks = tracks,
             playlists = results.flatMap { it.playlists }.distinctBy { it.id },
             artists = results.flatMap { it.artists }.distinctBy { it.id },
             albums = results.flatMap { it.albums }.distinctBy { it.id },
