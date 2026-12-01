@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.feeluown.mobile.AppLogger
 import org.feeluown.mobile.AudioQualityPolicy
 import org.feeluown.mobile.PlaybackPayload
 import org.feeluown.mobile.ProviderAuthState
@@ -765,14 +766,26 @@ class NeteaseProvider(
         } catch (_: Exception) {
             emptyMap()
         }
-        if (details.isEmpty()) return tracks
-        return tracks.map { track ->
+        if (details.isEmpty()) {
+            AppLogger.w(
+                "CoverResolve",
+                "no detail rows for ${tracks.count { it.coverUrl.isNullOrBlank() }} of ${tracks.size} tracks",
+            )
+            return tracks
+        }
+        val resolved = tracks.map { track ->
             if (!track.coverUrl.isNullOrBlank()) return@map track
             val identifier = splitResourceId(track.providerId ?: track.id).second
                 .ifBlank { track.id.substringAfterLast(':') }
             val cover = details[identifier]?.let { song(it).coverUrl }
             if (cover.isNullOrBlank()) track else track.copy(coverUrl = cover)
         }
+        AppLogger.i(
+            "CoverResolve",
+            "tracks=${tracks.size} details=${details.size} " +
+                "filled=${resolved.count { !it.coverUrl.isNullOrBlank() }}",
+        )
+        return resolved
     }
 
     private suspend fun loadSongs(values: Iterable<JsonElement>): List<org.feeluown.mobile.MusicTrack> {

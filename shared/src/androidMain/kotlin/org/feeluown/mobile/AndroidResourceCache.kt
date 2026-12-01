@@ -76,6 +76,9 @@ object AndroidResourceCache {
         val uri = Uri.parse(imageUrl)
         if (uri.scheme !in setOf("http", "https")) return null
         val host = uri.host.orEmpty().ifBlank { "unknown" }
+        // Image URLs are public CDN paths; the path is the only way to tell a
+        // malformed/expired URL apart from a transport failure.
+        val path = uri.encodedPath.orEmpty()
         val target = File(imageDir(context).apply { mkdirs() }, "${sha256(imageUrl)}$IMAGE_EXTENSION")
         if (target.exists() && target.length() > 0L) {
             target.setLastModified(System.currentTimeMillis())
@@ -96,7 +99,7 @@ object AndroidResourceCache {
                 if (connection is HttpURLConnection) {
                     val status = connection.responseCode
                     if (status !in 200..299) {
-                        AppLogger.w(COVER_LOG_TAG, "Image request failed host=$host stage=disk-download httpStatus=$status")
+                        AppLogger.w(COVER_LOG_TAG, "Image request failed host=$host path=$path stage=disk-download httpStatus=$status")
                         temp.delete()
                         return null
                     }
@@ -109,7 +112,7 @@ object AndroidResourceCache {
                 (connection as? HttpURLConnection)?.disconnect()
             }
             if (temp.length() <= 0L) {
-                AppLogger.w(COVER_LOG_TAG, "Image response is empty host=$host stage=disk-download")
+                AppLogger.w(COVER_LOG_TAG, "Image response is empty host=$host path=$path stage=disk-download")
                 temp.delete()
                 null
             } else if (expectedLength > 0L && temp.length() != expectedLength) {

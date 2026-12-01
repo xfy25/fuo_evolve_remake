@@ -103,17 +103,23 @@ android {
                 storePassword = fuoSigningStorePassword
                 keyAlias = fuoSigningKeyAlias
                 keyPassword = fuoSigningKeyPassword
+            } else {
+                // Committed debug identity. CI runners are ephemeral and the
+                // action cache never persisted the auto-generated debug
+                // keystore, so every build shipped a new signature and could
+                // not upgrade in place (each install wiped the login).
+                // This key only signs debug builds.
+                storeFile = rootProject.file("androidApp/fuo-debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
             }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = if (hasFuoSigningConfig) {
-                signingConfigs.getByName("fuo")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("fuo")
         }
         release {
             isMinifyEnabled = true
