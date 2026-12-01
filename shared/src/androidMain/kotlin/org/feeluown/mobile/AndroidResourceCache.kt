@@ -91,6 +91,7 @@ object AndroidResourceCache {
                 connectTimeout = 15_000
                 readTimeout = 20_000
             }
+            var expectedLength = -1L
             try {
                 if (connection is HttpURLConnection) {
                     val status = connection.responseCode
@@ -99,6 +100,7 @@ object AndroidResourceCache {
                         temp.delete()
                         return null
                     }
+                    expectedLength = connection.contentLengthLong
                 }
                 connection.getInputStream().use { input ->
                     temp.outputStream().use { output -> input.copyTo(output) }
@@ -108,6 +110,15 @@ object AndroidResourceCache {
             }
             if (temp.length() <= 0L) {
                 AppLogger.w(COVER_LOG_TAG, "Image response is empty host=$host stage=disk-download")
+                temp.delete()
+                null
+            } else if (expectedLength > 0L && temp.length() != expectedLength) {
+                // A truncated body used to reach libjpeg, decay into
+                // "premature end of data segment" and leave a placeholder.
+                AppLogger.w(
+                    COVER_LOG_TAG,
+                    "Image download truncated host=$host stage=disk-download expected=$expectedLength actual=${temp.length()}",
+                )
                 temp.delete()
                 null
             } else {
