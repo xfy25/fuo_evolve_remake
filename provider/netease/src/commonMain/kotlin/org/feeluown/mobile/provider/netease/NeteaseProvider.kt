@@ -1,6 +1,8 @@
 package org.feeluown.mobile.provider.netease
 
 import io.ktor.http.Parameters
+import io.ktor.http.encodeURLParameter
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
@@ -8,6 +10,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.feeluown.mobile.AudioQualityPolicy
 import org.feeluown.mobile.PlaybackPayload
 import org.feeluown.mobile.ProviderAuthState
@@ -51,6 +55,7 @@ import org.feeluown.mobile.provider.core.stringOrNull
 import org.feeluown.mobile.provider.core.network.ProviderCachePolicies
 import org.feeluown.mobile.provider.core.network.ProviderHttpClient
 import org.feeluown.mobile.provider.core.network.ProviderRequestKind
+import org.feeluown.mobile.provider.core.network.currentTimeMillis
 
 class NeteaseProvider(
     http: ProviderHttpClient,
@@ -64,6 +69,11 @@ class NeteaseProvider(
     capabilities = CAPABILITIES,
     features = FEATURES,
 ), KotlinMusicProvider, ProviderQualityAvailabilityCapability {
+    /** Stable-within-process device id for the EAPI header; never persisted. */
+    private val syntheticDeviceId: String = buildString(24) {
+        repeat(24) { append("0123456789ABCDEF"[Random.nextInt(16)]) }
+    }
+
     private val featureLoader by lazy {
         NeteaseFeatureLoader(
             NeteaseFeatureContext(
@@ -145,19 +155,12 @@ class NeteaseProvider(
     override suspend fun resolve(track: org.feeluown.mobile.MusicTrack, qualityPolicy: String): PlaybackPayload? {
         val (_, identifier) = splitResourceId(track.providerId ?: track.id)
         val id = identifier.ifBlank { track.id.substringAfterLast(':') }
-        val credentials = currentCredentials()
-        val csrf = credentials?.cookies?.get("__csrf").orEmpty().jsonString()
         val requested = AudioQualityPolicy.fromLevel(qualityPolicy) ?: AudioQualityPolicy.High
         var bestPayload: PlaybackPayload? = null
         var bestTier = -1
         for (candidate in requested.fallbackLevels) {
             if (candidate.ordinal <= bestTier) continue
-            val data = runCatching {
-                neteaseWeApiPost(
-                    "$BASE/weapi/song/enhance/player/url/v1",
-                    """{"ids":[$id],"level":"${candidate.level}","encodeType":"flac","csrf_token":"$csrf"}""",
-                ).array("data").firstOrNull()?.asObject()
-            }
+            val data = runCatching { resolveSource(id, candidate) }
                 // Never let a candidate failure swallow coroutine cancellation:
                 // the queue would otherwise keep issuing requests after the
                 // caller has already moved on to another track.
@@ -186,6 +189,102 @@ class NeteaseProvider(
             }
         }
         return bestPayload
+    }
+
+    /**
+     * Asks EAPI first and WeAPI second for one tier.
+     *
+     * EAPI is the only channel observed to honour Hi-Res on an SVIP account:
+     * WeAPI answers `level=hires` with a lossless downgrade. When EAPI grants
+     * the requested tier there is nothing left to ask, so the WeAPI round-trip
+     * is skipped; otherwise both answers are compared and the better one wins.
+     */
+    private suspend fun resolveSource(id: String, candidate: AudioQualityPolicy): JsonObject? {
+        val eapi = runCatching {
+            neteaseEApiPost(EAPI_PLAYER_URL, eapiBody(id, candidate))
+                .array("data").firstOrNull()?.asObject()
+        }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+        if (eapi != null && (eapi.sourceTier()?.ordinal ?: -1) >= candidate.ordinal) return eapi
+
+        val csrf = currentCredentials()?.cookies?.get("__csrf").orEmpty().jsonString()
+        val weapi = runCatching {
+            neteaseWeApiPost(
+                "$BASE/weapi/song/enhance/player/url/v1",
+                """{"ids":[$id],"level":"${candidate.level}","encodeType":"flac","csrf_token":"$csrf"}""",
+            ).array("data").firstOrNull()?.asObject()
+        }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrNull()
+        return when {
+            eapi == null -> weapi
+            weapi == null -> eapi
+            (weapi.sourceTier()?.ordinal ?: -1) > (eapi.sourceTier()?.ordinal ?: -1) -> weapi
+            else -> eapi
+        }
+    }
+
+    private fun JsonObject.sourceTier(): AudioQualityPolicy? =
+        stringOrNull("url")?.let { AudioQualityPolicy.fromLevel(stringOrNull("level")) }
+
+    private suspend fun neteaseEApiPost(uri: String, json: String): JsonObject {
+        val headerValues = eapiHeaderValues()
+        // MeloX sends the header values URL-encoded, sorted, as the Cookie.
+        val cookieHeader = headerValues.entries
+            .sortedBy { it.key }
+            .joinToString("; ") { (key, value) ->
+                "${key.encodeURLParameter()}=${value.encodeURLParameter()}"
+            }
+        return http.postForm(
+            providerId = ID,
+            url = NeteaseEApi.BASE + uri.replace("/api/", "/eapi/"),
+            form = Parameters.build { append("params", NeteaseEApi.encrypt(uri, json)) },
+            headers = mapOf(
+                "User-Agent" to EAPI_USER_AGENT,
+                "Cookie" to cookieHeader,
+                "Referer" to "https://music.163.com/",
+            ),
+            kind = ProviderRequestKind.Auth,
+            cacheKey = null,
+        ).value.let { parseNeteaseResponse(it) }
+    }
+
+    private suspend fun eapiBody(id: String, candidate: AudioQualityPolicy): String {
+        val headerValues = eapiHeaderValues()
+        return buildJsonObject {
+            put("ids", "[$id]")
+            put("level", candidate.level)
+            put("encodeType", "flac")
+            put("e_r", false)
+            put("header", buildJsonObject { headerValues.forEach { (key, value) -> put(key, value) } })
+        }.toString()
+    }
+
+    /**
+     * EAPI identity is deliberately hard-coded to the iOS client. The Android
+     * client id (`os=android`, `appver=7.2.24`) that WeAPI uses is observed to
+     * cap playback at lossless even for SVIP accounts; MeloX signs with the iOS
+     * identity and is the reference for reaching Hi-Res.
+     */
+    private suspend fun eapiHeaderValues(): Map<String, String> {
+        val cookies = currentCredentials()?.cookies.orEmpty()
+        val now = currentTimeMillis()
+        val values = linkedMapOf(
+            "osver" to "16.2",
+            "deviceId" to (cookies["deviceId"] ?: syntheticDeviceId),
+            "os" to "iPhone OS",
+            "appver" to "9.0.90",
+            "versioncode" to "140",
+            "mobilename" to "",
+            "buildver" to (now / 1_000L).toString(),
+            "resolution" to "1170x2532",
+            "__csrf" to cookies["__csrf"].orEmpty(),
+            "channel" to "distribution",
+            "requestId" to "${now}_${Random.nextInt(1_000, 10_000)}",
+        )
+        cookies["MUSIC_U"]?.takeIf(String::isNotBlank)?.let { values["MUSIC_U"] = it }
+        return values
     }
 
     /**
@@ -1106,6 +1205,9 @@ class NeteaseProvider(
         const val ID = "netease"
         const val NAME = "网易云音乐"
         const val BASE = "https://music.163.com"
+        /** EAPI-side path of the tier-aware playback URL endpoint. */
+        const val EAPI_PLAYER_URL = "/api/song/enhance/player/url/v1"
+        const val EAPI_USER_AGENT = "NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)"
         const val PLAYLIST_MUTATION_SYNC_ATTEMPTS = 6
         const val PLAYLIST_MUTATION_SYNC_DELAY_MS = 200L
         const val FAVORITE_RESOURCE_PLAYLIST = "playlist"

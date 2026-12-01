@@ -51,6 +51,33 @@ internal object NeteaseWeApi {
         }
     }
 
+    /**
+     * AES-ECB with PKCS#7 padding, exposed for the EAPI channel. ECB has no
+     * chaining step, so the same block cipher is reused without an IV.
+     */
+    internal fun aesEcbEncryptHex(plainText: ByteArray, key: ByteArray): String {
+        require(key.size == 16) { "EAPI AES key must contain 16 bytes" }
+        val padding = 16 - plainText.size % 16
+        val padded = ByteArray(plainText.size + padding)
+        plainText.copyInto(padded)
+        padded.fill(padding.toByte(), plainText.size)
+        val expandedKey = expandKey(key)
+        var offset = 0
+        while (offset < padded.size) {
+            val block = padded.copyOfRange(offset, offset + 16)
+            encryptBlock(block, expandedKey)
+            block.copyInto(padded, offset)
+            offset += 16
+        }
+        return buildString(padded.size * 2) {
+            for (byte in padded) {
+                val value = byte.unsigned()
+                append(HEX_DIGITS[value ushr 4].uppercaseChar())
+                append(HEX_DIGITS[value and 0x0f].uppercaseChar())
+            }
+        }
+    }
+
     private fun aesCbcEncrypt(plainText: ByteArray, key: ByteArray, iv: ByteArray): ByteArray {
         require(key.size == 16) { "WeAPI AES key must contain 16 bytes" }
         require(iv.size == 16) { "WeAPI AES IV must contain 16 bytes" }
