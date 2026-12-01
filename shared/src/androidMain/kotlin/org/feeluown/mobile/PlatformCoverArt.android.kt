@@ -40,11 +40,14 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val MEMORY_CACHE_BYTES = 24 * 1024 * 1024
 private const val FAILED_CACHE_ENTRIES = 512
-private const val FAILED_CACHE_RETRY_MS = 30_000L
+private const val FAILED_CACHE_RETRY_MS = 8_000L
+private const val COVER_LOAD_ATTEMPTS = 3
+private const val COVER_RETRY_DELAY_MS = 8_000L
 private const val COVER_LOG_TAG = "CoverArt"
 
 // Never log full URLs, local paths, exception messages or stack traces: they may contain credentials.
@@ -92,17 +95,25 @@ internal actual fun rememberPlatformCoverImage(imageUrl: String?, maxSizePx: Int
     var image by remember(requestKey) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(requestKey) {
-        image = imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            try {
-                PlatformCoverImageCache.getOrLoad(requireNotNull(requestKey)) {
-                    loadCover(context, url, normalizedSizePx)
-                }
+        val url = imageUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val key = requireNotNull(requestKey)
+        // A single timeout used to leave a permanent placeholder: nothing
+        // re-triggers the loader once the composable has settled. Retry a few
+        // times, spaced past the failure-cache window, before giving up.
+        repeat(COVER_LOAD_ATTEMPTS) { attempt ->
+            val loaded = try {
+                PlatformCoverImageCache.getOrLoad(key) { loadCover(context, url, normalizedSizePx) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
                 AppLogger.w(COVER_LOG_TAG, "Cover load failed ${coverLogSource(url)} stage=load error=${exception.javaClass.simpleName}")
                 null
             }
+            if (loaded != null) {
+                image = loaded
+                return@LaunchedEffect
+            }
+            if (attempt < COVER_LOAD_ATTEMPTS - 1) delay(COVER_RETRY_DELAY_MS)
         }
     }
     return image

@@ -76,8 +76,17 @@ internal fun preferredCoverImageUrl(imageUrl: String, maxSizePx: Int): String {
             qqCoverSizePattern.replace(imageUrl) { "R${sizePx}x${sizePx}" }
         }
         imageUrl.contains("music.126.net/", ignoreCase = true) -> {
-            neteaseCoverSizePattern.replace(imageUrl) { match ->
-                "${match.groupValues[1]}param=${sizePx}y${sizePx}"
+            if (neteaseCoverSizePattern.containsMatchIn(imageUrl)) {
+                neteaseCoverSizePattern.replace(imageUrl) { match ->
+                    "${match.groupValues[1]}param=${sizePx}y${sizePx}"
+                }
+            } else {
+                // NetEase serves the original master when no `param` is given;
+                // those are routinely 1.5-7 MB and time out on a busy link.
+                // Asking the CDN for the rendered size keeps the download
+                // small and gives the retry path something to work with.
+                val separator = if (imageUrl.contains('?')) '&' else '?'
+                "$imageUrl${separator}param=${sizePx}y${sizePx}"
             }
         }
         imageUrl.contains("i.ytimg.com/vi/", ignoreCase = true) -> {
