@@ -57,7 +57,8 @@ internal class NeteaseComprehensiveSearchProvider(
         val comprehensive = comprehensiveDeferred.await()
         val multimatch = multimatchDeferred.await()
         if (comprehensive != null && comprehensive.hasCatalogResults()) {
-            return@coroutineScope comprehensive.copy(
+            val resolved = comprehensive.withResolvedCovers()
+            return@coroutineScope resolved.copy(
                 bestMatches = multimatch.ifEmpty {
                     comprehensive.bestMatches.ifEmpty { comprehensive.fallbackBestMatches(keyword) }
                 },
@@ -65,11 +66,22 @@ internal class NeteaseComprehensiveSearchProvider(
         }
 
         val fallback = delegate.search(keyword)
-        fallback.copy(
+        val resolved = fallback.withResolvedCovers()
+        resolved.copy(
             bestMatches = multimatch.ifEmpty {
                 fallback.bestMatches.ifEmpty { fallback.fallbackBestMatches(keyword) }
             },
         )
+    }
+
+    /**
+     * Search endpoints do not always carry album art; the legacy fallback
+     * returns none at all. Resolve the missing URLs once per search instead of
+     * showing placeholder tiles.
+     */
+    private suspend fun ProviderSearchResults.withResolvedCovers(): ProviderSearchResults {
+        if (tracks.none { it.coverUrl.isNullOrBlank() }) return this
+        return copy(tracks = delegate.withResolvedCovers(tracks))
     }
 
     private suspend fun comprehensiveSearch(keyword: String): ProviderSearchResults {
