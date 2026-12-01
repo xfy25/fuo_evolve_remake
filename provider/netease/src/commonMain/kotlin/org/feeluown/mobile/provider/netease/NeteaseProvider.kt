@@ -740,6 +740,41 @@ class NeteaseProvider(
             .toMap()
     }
 
+    /**
+     * Fills blank cover URLs from `/v3/song/detail`.
+     *
+     * The legacy `/api/search/get` endpoint (the fallback when the
+     * comprehensive search cannot be consumed) answers with an album object
+     * that carries no `picUrl`, so every result row rendered as a placeholder
+     * even though the same songs have artwork in the detail response.
+     */
+    internal suspend fun withResolvedCovers(
+        tracks: List<org.feeluown.mobile.MusicTrack>,
+    ): List<org.feeluown.mobile.MusicTrack> {
+        if (tracks.none { it.coverUrl.isNullOrBlank() }) return tracks
+        val identifiers = tracks.mapNotNull { track ->
+            splitResourceId(track.providerId ?: track.id).second
+                .ifBlank { track.id.substringAfterLast(':') }
+                .takeIf(String::isNotBlank)
+        }
+        if (identifiers.isEmpty()) return tracks
+        val details = try {
+            loadSongDetails(identifiers)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        if (details.isEmpty()) return tracks
+        return tracks.map { track ->
+            if (!track.coverUrl.isNullOrBlank()) return@map track
+            val identifier = splitResourceId(track.providerId ?: track.id).second
+                .ifBlank { track.id.substringAfterLast(':') }
+            val cover = details[identifier]?.let { song(it).coverUrl }
+            if (cover.isNullOrBlank()) track else track.copy(coverUrl = cover)
+        }
+    }
+
     private suspend fun loadSongs(values: Iterable<JsonElement>): List<org.feeluown.mobile.MusicTrack> {
         val objects = values.mapNotNull { runCatching { it.asObject() }.getOrNull() }
         val detailIds = objects.filter(::needsSongDetail).mapNotNull { it.string("id").takeIf(String::isNotBlank) }
