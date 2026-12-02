@@ -8,6 +8,8 @@
 
 FuoEvolve 是一个围绕 [FeelUOwn](https://github.com/feeluown/FeelUOwn) 生态构建的开源跨平台音乐播放器。本仓库是面向 Android 的改造分支，基于 [feeluown/FuoEvolve](https://github.com/feeluown/FuoEvolve)；桌面端和 iOS 源码保留作参考，但本分支不维护。
 
+> ⭐ 如果这个项目对你有用，欢迎点个 Star 支持一下。
+
 ## 下载
 
 APK 由 [Android Build](https://github.com/xfy25/fuo_evolve_remake/actions/workflows/android-build.yml) 工作流构建。打开最近一次成功的 run，下载 `androidApp-debug.apk` 产物。

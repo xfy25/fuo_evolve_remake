@@ -8,6 +8,8 @@
 
 FuoEvolve is an open-source, cross-platform music player built around the [FeelUOwn](https://github.com/feeluown/FeelUOwn) ecosystem. This repository is an Android-focused fork of [feeluown/FuoEvolve](https://github.com/feeluown/FuoEvolve); desktop and iOS sources are kept for reference but are not maintained here.
 
+> ⭐ If this project is useful to you, please consider giving it a star — it helps a lot.
+
 ## Download
 
 Debug APKs are produced by the [Android Build](https://github.com/xfy25/fuo_evolve_remake/actions/workflows/android-build.yml) workflow. Open the latest successful run and download the `androidApp-debug.apk` artifact.
