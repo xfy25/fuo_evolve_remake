@@ -296,6 +296,11 @@ class KotlinProviderRepository :
     override suspend fun removeTrackFromPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult =
         requireProvider(playlist.providerId).removeTrackFromPlaylist(playlist, track)
 
+    override suspend fun reorderTracksInPlaylist(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderMutationResult = requireProvider(playlist.providerId).reorderTracksInPlaylist(playlist, orderedTracks)
+
     override suspend fun createPlaylist(providerId: String, name: String): ProviderMutationResult =
         requireProvider(providerId).createPlaylist(name)
 

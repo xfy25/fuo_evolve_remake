@@ -140,6 +140,10 @@ interface ProviderLibraryRepository {
         ProviderMutationResult(false, "")
     suspend fun removeTrackFromPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult =
         ProviderMutationResult(false, "")
+    suspend fun reorderTracksInPlaylist(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderMutationResult = ProviderMutationResult(false, "")
     suspend fun createPlaylist(providerId: String, name: String): ProviderMutationResult =
         ProviderMutationResult(false, "")
     suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult =

@@ -246,6 +246,8 @@ data class ProviderPlaylistDetailFeatureState<Playlist, Category, Track>(
 interface ProviderPlaylistDetailPort<Playlist, Category, Track> {
     suspend fun loadPage(playlist: Playlist, offset: Int): ProviderPlaylistDetailPage<Playlist, Track>
     suspend fun removeTrack(playlist: Playlist, track: Track): ProviderDetailMutationResult
+    suspend fun reorderTracks(playlist: Playlist, orderedTracks: List<Track>): ProviderDetailMutationResult =
+        ProviderDetailMutationResult(false)
     suspend fun deletePlaylist(playlist: Playlist): ProviderDetailMutationResult
     suspend fun loadFavoriteState(playlist: Playlist): ProviderDetailFavoriteState = ProviderDetailFavoriteState()
     suspend fun setFavorite(playlist: Playlist, favorite: Boolean): ProviderDetailMutationResult =
@@ -260,6 +262,8 @@ interface ProviderPlaylistDetailPort<Playlist, Category, Track> {
     fun isMinePlaylistCategory(category: Category?): Boolean
     fun isLoggedIn(providerId: String): Boolean
     fun canRemoveSongFromPlaylist(providerId: String): Boolean
+    fun canReorderSongInPlaylist(providerId: String): Boolean = false
+    fun playlistAllowsReorder(playlist: Playlist): Boolean = true
     fun canDeletePlaylist(providerId: String): Boolean
     fun errorMessage(throwable: Throwable, fallback: String, providerId: String?): String
     fun open(playlist: Playlist, category: Category?)
@@ -282,6 +286,9 @@ interface ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track> {
     fun playAll()
     fun canRemove(track: Track): Boolean
     fun remove(track: Track)
+    fun canReorder(): Boolean
+    fun move(fromIndex: Int, toIndex: Int)
+    fun commitReorder()
     fun canDelete(): Boolean
     fun delete()
     fun canToggleFavorite(): Boolean
@@ -304,6 +311,9 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
     private var playbackPaginationJob: Job? = null
     private var favoriteStateJob: Job? = null
     private var favoriteMutationJob: Job? = null
+    private var reorderJob: Job? = null
+    private var reorderDirty = false
+    private var reorderSnapshot: List<Track>? = null
 
     override fun open(playlist: Playlist, category: Category?) {
         port.open(playlist, category)
@@ -324,6 +334,9 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
         playbackPaginationJob?.cancel()
         favoriteStateJob?.cancel()
         favoriteMutationJob?.cancel()
+        reorderJob?.cancel()
+        reorderDirty = false
+        reorderSnapshot = null
         mutableState.value = ProviderPlaylistDetailFeatureState()
         port.close()
     }
@@ -394,6 +407,71 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
                     mutableState.value = state.value.copy(
                         errorMessage = port.errorMessage(it, "移除失败", port.playlistProviderId(playlist)),
                     )
+                }
+        }
+    }
+
+    override fun canReorder(): Boolean {
+        val current = state.value
+        val playlist = current.playlist ?: return false
+        if (current.isLoading || current.tracks.size < 2) return false
+        val providerId = port.playlistProviderId(playlist)
+        return port.isMinePlaylistCategory(current.category) &&
+            port.isLoggedIn(providerId) &&
+            port.canReorderSongInPlaylist(providerId) &&
+            port.playlistAllowsReorder(playlist)
+    }
+
+    override fun move(fromIndex: Int, toIndex: Int) {
+        val current = state.value
+        if (!canReorder()) return
+        if (fromIndex !in current.tracks.indices || toIndex !in current.tracks.indices) return
+        if (fromIndex == toIndex) return
+        if (!reorderDirty) reorderSnapshot = current.tracks
+        val reordered = current.tracks.toMutableList()
+        val moved = reordered.removeAt(fromIndex)
+        reordered.add(toIndex, moved)
+        reorderDirty = true
+        mutableState.value = current.copy(tracks = reordered, errorMessage = null)
+    }
+
+    override fun commitReorder() {
+        val current = state.value
+        val playlist = current.playlist ?: return
+        if (!canReorder()) return
+        val orderedTracks = current.tracks
+        if (orderedTracks.isEmpty() || !reorderDirty) return
+        reorderDirty = false
+        val playlistId = port.playlistId(playlist)
+        reorderJob?.cancel()
+        reorderJob = scope.launch {
+            runCatching { port.reorderTracks(playlist, orderedTracks) }
+                .onSuccess { result ->
+                    if (state.value.playlist?.let(port::playlistId) != playlistId) return@onSuccess
+                    if (result.success) {
+                        reorderSnapshot = null
+                        mutableState.value = state.value.copy(
+                            message = result.message.ifBlank { "已调整歌曲顺序" },
+                            errorMessage = null,
+                        )
+                        port.onProviderMutation(port.playlistProviderId(playlist))
+                    } else {
+                        val error = result.message.ifBlank { "调整顺序失败" }
+                        mutableState.value = state.value.copy(
+                            tracks = reorderSnapshot ?: state.value.tracks,
+                            errorMessage = error,
+                        )
+                        reorderSnapshot = null
+                    }
+                }
+                .onFailure {
+                    if (state.value.playlist?.let(port::playlistId) != playlistId) return@onFailure
+                    val error = port.errorMessage(it, "调整顺序失败", port.playlistProviderId(playlist))
+                    mutableState.value = state.value.copy(
+                        tracks = reorderSnapshot ?: state.value.tracks,
+                        errorMessage = error,
+                    )
+                    reorderSnapshot = null
                 }
         }
     }

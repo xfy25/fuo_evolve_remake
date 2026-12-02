@@ -1118,6 +1118,66 @@ class NeteaseProvider(
         return mutation(root, if (action == "add") "已添加到：${playlist.title}" else "已从歌单移除：${track.title}")
     }
 
+    override suspend fun reorderTracksInPlaylist(
+        playlist: org.feeluown.mobile.ProviderPlaylist,
+        orderedTracks: List<org.feeluown.mobile.MusicTrack>,
+    ): ProviderMutationResult {
+        if (playlist.isOwnedByCurrentUser == false) {
+            return ProviderMutationResult(false, "只能调整自己创建的歌单顺序")
+        }
+        if (orderedTracks.size < 2) {
+            return ProviderMutationResult(false, "当前歌单没有可调整的歌曲")
+        }
+        val (_, playlistId) = splitResourceId(playlist.id, "playlist")
+        val remoteOrder = remoteTrackIds(playlist)
+            .ifEmpty { return ProviderMutationResult(false, "无法读取歌单的完整歌曲顺序") }
+        val requestedOrder = orderedTracks.map { track ->
+            splitResourceId(track.providerId ?: track.id).second
+        }
+        val loadedPrefix = remoteOrder.take(requestedOrder.size)
+        if (requestedOrder.size > remoteOrder.size || requestedOrder.sorted() != loadedPrefix.sorted()) {
+            return ProviderMutationResult(false, "歌单顺序已变化，请刷新后重试")
+        }
+        val reordered = requestedOrder + remoteOrder.drop(requestedOrder.size)
+        val trackIdsJson = reordered.joinToString(separator = ",", prefix = "[", postfix = "]") { "\"$it\"" }
+        val root = http.postForm(
+            ID,
+            "$BASE/api/playlist/manipulate/tracks",
+            Parameters.build {
+                append("pid", playlistId)
+                append("trackIds", trackIdsJson)
+                append("op", "update")
+            },
+            neteaseAuthenticatedHeaders(),
+            ProviderRequestKind.Mutation,
+        )
+            .value.let { providerJson.parseToJsonElement(it).asObject() }
+        return mutation(root, "已调整歌曲顺序")
+    }
+
+    /**
+     * The v3 detail endpoint returns the complete `trackIds` order even when a
+     * page window is requested, so a single small page is enough to build the
+     * full order needed by `op=update`.
+     */
+    private suspend fun remoteTrackIds(playlist: org.feeluown.mobile.ProviderPlaylist): List<String> {
+        val (_, identifier) = splitResourceId(playlist.id, "playlist")
+        val root = runCatching {
+            neteaseWeApiPost(
+                "$BASE/weapi/v3/playlist/detail",
+                """{"id":${neteaseId(identifier)},"limit":1,"offset":0,"n":1}""",
+                ProviderRequestKind.SafeRead,
+            )
+        }.getOrNull() ?: return emptyList()
+        val playlistObject = root.obj("playlist")
+            ?: root.obj("result")?.obj("playlist")
+            ?: root.obj("result")
+            ?: return emptyList()
+        return playlistObject.array("trackIds").mapNotNull { value ->
+            value.asObject().string("id").takeIf { it.isNotBlank() }
+        }
+    }
+
     private fun mutation(root: JsonObject, successMessage: String): ProviderMutationResult =
         ProviderMutationResult(root.int("code") == 200 || root.boolean("success"), if (root.int("code") == 200) successMessage else root.string("message").ifBlank { "操作失败" })
 
@@ -1161,6 +1221,7 @@ class NeteaseProvider(
             providerName = NAME,
             canAddSongToPlaylist = true,
             canRemoveSongFromPlaylist = true,
+            canReorderSongInPlaylist = true,
             canCreatePlaylist = true,
             canDeletePlaylist = true,
             canFavoritePlaylist = true,

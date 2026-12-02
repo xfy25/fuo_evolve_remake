@@ -68,11 +68,12 @@ fun TrackRow(
     onRemoveFromProviderPlaylist: (() -> Unit)? = null,
     onSetDisliked: (() -> Unit)? = null,
     dislikedActionLabel: String = "不喜欢",
+    modifier: Modifier = Modifier,
 ) {
     val onShare = LocalShareHandler.current
     val sharePayload = track.toSharePayload()
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .fuoInteractive()
             .clickable(role = Role.Button, onClick = onClick)

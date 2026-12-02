@@ -55,6 +55,17 @@ fun createLocalPlaylistFeatureController(
             return repository.removeTrack(playlist, localTrack.uri)
         }
 
+        override suspend fun reorderTracks(
+            playlist: LocalPlaylist,
+            orderedTracks: List<MusicTrack>,
+        ): LocalPlaylistOperationResult {
+            val uris = orderedTracks.mapNotNull { it.toLocalPlaylistTrackForFeature()?.uri }
+            if (uris.size != orderedTracks.size) {
+                return LocalPlaylistOperationResult(false, "当前歌曲无法参与本地歌单排序")
+            }
+            return repository.reorderTracks(playlist, uris)
+        }
+
         override suspend fun importPlaylist(
             preview: LocalPlaylistImportPreview,
             mode: LocalPlaylistImportMode,

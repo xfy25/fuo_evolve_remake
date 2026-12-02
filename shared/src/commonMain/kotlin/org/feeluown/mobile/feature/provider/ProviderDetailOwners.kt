@@ -81,6 +81,9 @@ interface ProviderPlaylistDetailController {
     fun playAll()
     fun canRemove(track: MusicTrack): Boolean
     fun remove(track: MusicTrack)
+    fun canReorder(): Boolean
+    fun move(fromIndex: Int, toIndex: Int)
+    fun commitReorder()
     fun canDelete(): Boolean
     fun delete()
     fun canToggleFavorite(): Boolean
@@ -254,6 +257,9 @@ private class BoundProviderPlaylistDetailController(
     override fun playAll() = owner.playAll()
     override fun canRemove(track: MusicTrack) = owner.canRemove(track)
     override fun remove(track: MusicTrack) = owner.remove(track)
+    override fun canReorder() = owner.canReorder()
+    override fun move(fromIndex: Int, toIndex: Int) = owner.move(fromIndex, toIndex)
+    override fun commitReorder() = owner.commitReorder()
     override fun canDelete() = owner.canDelete()
     override fun delete() = owner.delete()
     override fun canToggleFavorite() = owner.canToggleFavorite()
@@ -347,6 +353,13 @@ private class BoundProviderPlaylistDetailPort(
     override suspend fun removeTrack(playlist: ProviderPlaylist, track: MusicTrack): ProviderDetailMutationResult =
         providerRepository.removeTrackFromPlaylist(playlist, track).let { ProviderDetailMutationResult(it.success, it.message) }
 
+    override suspend fun reorderTracks(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderDetailMutationResult =
+        providerRepository.reorderTracksInPlaylist(playlist, orderedTracks)
+            .let { ProviderDetailMutationResult(it.success, it.message) }
+
     override suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderDetailMutationResult =
         providerRepository.deletePlaylist(playlist).let { ProviderDetailMutationResult(it.success, it.message) }
 
@@ -387,6 +400,8 @@ private class BoundProviderPlaylistDetailPort(
     override fun isMinePlaylistCategory(category: ProviderFeatureCategory?) = category == ProviderFeatureCategory.MinePlaylists
     override fun isLoggedIn(providerId: String) = providerCatalog.uiState.value.sessions.authStates[providerId]?.isLoggedIn == true
     override fun canRemoveSongFromPlaylist(providerId: String) = providerCatalog.uiState.value.capabilities[providerId]?.canRemoveSongFromPlaylist == true
+    override fun canReorderSongInPlaylist(providerId: String) = providerCatalog.uiState.value.capabilities[providerId]?.canReorderSongInPlaylist == true
+    override fun playlistAllowsReorder(playlist: ProviderPlaylist) = playlist.isOwnedByCurrentUser != false
     override fun canDeletePlaylist(providerId: String) = providerCatalog.uiState.value.capabilities[providerId]?.canDeletePlaylist == true
     override fun errorMessage(throwable: Throwable, fallback: String, providerId: String?) = providerDetailError(throwable, fallback, providerId)
     override fun open(playlist: ProviderPlaylist, category: ProviderFeatureCategory?) = navigator.navigate(

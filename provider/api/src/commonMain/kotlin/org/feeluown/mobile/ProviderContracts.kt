@@ -34,6 +34,7 @@ data class ProviderCapabilities(
     val providerName: String,
     val canAddSongToPlaylist: Boolean = false,
     val canRemoveSongFromPlaylist: Boolean = false,
+    val canReorderSongInPlaylist: Boolean = false,
     val canCreatePlaylist: Boolean = false,
     val canDeletePlaylist: Boolean = false,
     val canListDislikedSongs: Boolean = false,

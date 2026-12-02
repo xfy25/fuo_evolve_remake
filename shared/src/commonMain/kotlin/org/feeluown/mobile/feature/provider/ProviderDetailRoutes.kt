@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -46,10 +47,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 data class ProviderDetailUiGraph(
     val owners: ProviderDetailOwners,
@@ -282,6 +286,14 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
             content = {
                 LoadingIndicator(state.isLoading)
                 state.errorMessage?.let { ProviderContentMessage(it) }
+                if (owner.canReorder()) {
+                    Text(
+                        "长按歌曲拖动可调整顺序",
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 ProviderDetailTrackList(
                     tracks = state.tracks,
                     emptyMessage = "歌单暂无歌曲",
@@ -291,6 +303,9 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
                     onItemVisible = owner::prefetchIfNeeded,
                     canRemove = owner::canRemove,
                     onRemove = owner::remove,
+                    canReorder = owner.canReorder(),
+                    onMove = owner::move,
+                    onCommitReorder = owner::commitReorder,
                 )
             },
         )
@@ -552,6 +567,9 @@ private fun ProviderDetailTrackList(
     onItemVisible: ((Int) -> Unit)? = null,
     canRemove: (MusicTrack) -> Boolean = { false },
     onRemove: (MusicTrack) -> Unit = {},
+    canReorder: Boolean = false,
+    onMove: (Int, Int) -> Unit = { _, _ -> },
+    onCommitReorder: () -> Unit = {},
 ) {
     if (LocalAppLayoutInfo.current.useWideLayout) {
         val indexedTracks = remember(tracks) { tracks.mapIndexed { index, track -> index to track } }
@@ -576,18 +594,36 @@ private fun ProviderDetailTrackList(
         }
         return
     }
-    LazyColumn(modifier = modifier) {
+    val lazyListState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
+        if (canReorder) onMove(from.index, to.index)
+    }
+    LazyColumn(modifier = modifier, state = lazyListState) {
         if (tracks.isEmpty() && showEmpty) {
             item { ProviderContentMessage(emptyMessage) }
         } else {
             itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
                 if (onItemVisible != null) LaunchedEffect(index, tracks.size) { onItemVisible(index) }
-                ProviderDetailTrackRow(
-                    track = track,
-                    onClick = { onClick(index) },
-                    onRemove = if (canRemove(track)) ({ onRemove(track) }) else null,
-                )
-                HorizontalDivider()
+                if (canReorder) {
+                    ReorderableItem(reorderState, key = track.id) { isDragging ->
+                        ProviderDetailTrackRow(
+                            track = track,
+                            onClick = { onClick(index) },
+                            onRemove = if (canRemove(track)) ({ onRemove(track) }) else null,
+                            modifier = Modifier
+                                .longPressDraggableHandle(onDragStopped = onCommitReorder)
+                                .alpha(if (isDragging) 0.85f else 1f),
+                        )
+                        HorizontalDivider()
+                    }
+                } else {
+                    ProviderDetailTrackRow(
+                        track = track,
+                        onClick = { onClick(index) },
+                        onRemove = if (canRemove(track)) ({ onRemove(track) }) else null,
+                    )
+                    HorizontalDivider()
+                }
             }
         }
     }
@@ -598,6 +634,7 @@ private fun ProviderDetailTrackRow(
     track: MusicTrack,
     onClick: () -> Unit,
     onRemove: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val graph = LocalProviderDetailUiGraph.current
     TrackRow(
@@ -616,6 +653,7 @@ private fun ProviderDetailTrackRow(
             { graph.playlists.openPlaylistTargetPicker(track) }
         } else null,
         onRemoveFromProviderPlaylist = onRemove,
+        modifier = modifier,
     )
 }
 

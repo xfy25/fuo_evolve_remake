@@ -70,6 +70,25 @@ class IosLocalPlaylistRepository : LocalPlaylistRepository {
         LocalPlaylistOperationResult(true, "已从歌单移除", updated)
     }
 
+    override suspend fun reorderTracks(
+        playlist: LocalPlaylist,
+        orderedUris: List<String>,
+    ): LocalPlaylistOperationResult = mutex.withLock {
+        val current = readPlaylist(fileFor(playlist.fileName))
+            ?: return@withLock LocalPlaylistOperationResult(false, "歌单不存在")
+        val byUri = current.tracks.associateBy { it.uri }
+        val ordered = orderedUris.mapNotNull { byUri[it] }
+        if (ordered.size != orderedUris.size) {
+            return@withLock LocalPlaylistOperationResult(false, "歌单顺序已变化，请刷新后重试")
+        }
+        val orderedUriSet = orderedUris.toSet()
+        val updated = current.copy(
+            tracks = ordered + current.tracks.filterNot { it.uri in orderedUriSet },
+        )
+        writePlaylist(updated)
+        LocalPlaylistOperationResult(true, "已调整歌曲顺序", updated)
+    }
+
     override suspend fun importPlaylist(
         preview: LocalPlaylistImportPreview,
         mode: LocalPlaylistImportMode,

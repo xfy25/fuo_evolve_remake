@@ -74,6 +74,14 @@ internal class BilibiliContentRepository(
         playlist.providerId == BILIBILI_PROVIDER_ID -> bilibili.removeTrackFromPlaylist(playlist, track)
         else -> libraryDelegate.removeTrackFromPlaylist(playlist, track)
     }
+    override suspend fun reorderTracksInPlaylist(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderMutationResult = when {
+        playlist.isBilibiliHistoryPlaylist() -> ProviderMutationResult(false, "历史记录不支持调整歌曲顺序")
+        playlist.providerId == BILIBILI_PROVIDER_ID -> bilibili.reorderTracksInPlaylist(playlist, orderedTracks)
+        else -> libraryDelegate.reorderTracksInPlaylist(playlist, orderedTracks)
+    }
     override suspend fun mediaItemDetail(item: ProviderMediaItem): ProviderMediaItemDetail =
         if (item.providerId == BILIBILI_PROVIDER_ID) bilibili.mediaItemDetail(item, 0, 0, PROVIDER_PAGE_SIZE)
         else catalogDelegate.mediaItemDetail(item)
