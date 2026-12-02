@@ -68,29 +68,21 @@ jobs:
         with:
           add-job-summary: never
 
-      # Debug APKs are signed with ~/.android/debug.keystore, which AGP creates
-      # with a fresh random key the first time it is needed. Runners are
-      # ephemeral, so without this cache every build gets a different signature:
-      # Android then refuses in-place upgrades, and uninstalling also deletes the
-      # Android Keystore entry that encrypts the provider login cookies. Caching
-      # the keystore keeps the signature stable so APKs upgrade in place and the
-      # login survives.
-      - name: Restore stable debug keystore
-        uses: actions/cache@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1
-
-      - name: Report debug signing fingerprint
+      # Debug builds are signed with the committed identity at
+      # androidApp/fuo-debug.keystore. A rotated debug key silently breaks
+      # in-place upgrades and wipes the Android Keystore entry that encrypts the
+      # provider login cookies, so fail loudly before building.
+      - name: Verify committed debug keystore
         run: |
-          keystore="$HOME/.android/debug.keystore"
-          if [ -f "$keystore" ]; then
-            keytool -list -v -keystore "$keystore" -storepass android \
-              -alias androiddebugkey 2>/dev/null | grep -E 'SHA256:' || true
-          else
-            echo "::warning::No cached debug keystore; this run generates a new one and "
-            echo "::warning::the resulting APK will NOT install over existing builds."
+          expected="6B:65:49:BD:61:DC:E8:F3:E6:E2:1E:70:2C:67:35:0C:FE:3D:71:6A:A9:98:2D:B7:E9:7F:44:9E:BD:46:82:95"
+          actual=$(keytool -list -v -keystore androidApp/fuo-debug.keystore \
+            -storepass android -alias androiddebugkey 2>/dev/null \
+            | sed -n 's/.*SHA256: //p' | head -1)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::debug keystore rotated: expected $expected, got $actual"
+            exit 1
           fi
+          echo "debug signer: $actual"
 
       - name: Build arm64-v8a debug APK
         run: >-
@@ -111,16 +103,25 @@ jobs:
             exit 1
           fi
           echo "APK: ${apks[0]}"
-          # Print the signer so a keystore rotation (which silently breaks
-          # in-place upgrades) is visible in the log.
+          # Assert the signer: a keystore rotation silently breaks in-place
+          # upgrades and the encrypted provider login.
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
           apksigner=""
           if [ -n "$sdk" ]; then
             apksigner=$(ls -d "$sdk"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1 || true)
           fi
-          if [ -n "$apksigner" ]; then
-            "$apksigner" verify --print-certs "${apks[0]}" | grep -i 'SHA-256' || true
+          if [ -z "$apksigner" ]; then
+            echo "::error::apksigner not found"
+            exit 1
           fi
+          expected="6b6549bd61dce8f3e6e21e702c67350cfe3d716aa9982db7e97f449ebd468295"
+          actual=$("$apksigner" verify --print-certs "${apks[0]}" \
+            | sed -n 's/.*SHA-256 digest: //p' | head -1)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::APK signed by unexpected key: expected $expected, got $actual"
+            exit 1
+          fi
+          echo "APK signer SHA-256: $actual"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7
@@ -129,14 +130,3 @@ jobs:
           path: androidApp/build/outputs/apk/debug/*.apk
           archive: false
           if-no-files-found: error
-
-      # The post-job save of actions/cache never fired for this key, so every
-      # run generated a fresh debug keystore and every APK had a new signature.
-      # Save explicitly once the build has created the file.
-      - name: Persist debug keystore
-        if: always()
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.android/debug.keystore
-          key: android-debug-keystore-v1

@@ -97,36 +97,36 @@ android {
     }
 
     signingConfigs {
-        create("fuo") {
-            if (hasFuoSigningConfig) {
+        // Fixed debug identity. Never derive this from environment variables:
+        // a rotated debug key breaks in-place upgrades and wipes the Android
+        // Keystore entry that encrypts provider login cookies.
+        create("fuoDebug") {
+            storeFile = rootProject.file("androidApp/fuo-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+        // Release identity comes only from the deployment environment.
+        if (hasFuoSigningConfig) {
+            create("fuoRelease") {
                 storeFile = rootProject.file(fuoSigningStoreFile!!)
                 storePassword = fuoSigningStorePassword
                 keyAlias = fuoSigningKeyAlias
                 keyPassword = fuoSigningKeyPassword
-            } else {
-                // Committed debug identity. CI runners are ephemeral and the
-                // action cache never persisted the auto-generated debug
-                // keystore, so every build shipped a new signature and could
-                // not upgrade in place (each install wiped the login).
-                // This key only signs debug builds.
-                storeFile = rootProject.file("androidApp/fuo-debug.keystore")
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
             }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig = signingConfigs.getByName("fuo")
+            signingConfig = signingConfigs.getByName("fuoDebug")
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             if (hasFuoSigningConfig) {
-                signingConfig = signingConfigs.getByName("fuo")
+                signingConfig = signingConfigs.getByName("fuoRelease")
             }
         }
     }
