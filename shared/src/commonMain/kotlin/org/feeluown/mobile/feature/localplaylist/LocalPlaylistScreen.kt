@@ -77,6 +77,7 @@ fun LocalPlaylistScreen(
     }
     var showDeleteDialog by remember(displayPlaylist.id) { mutableStateOf(false) }
     val canReorder = uiState.selectedPlaylist != null && uiState.selectedTracks.size > 1 && !uiState.isLoading
+    val isReordering = uiState.isReordering
     val lazyListState = rememberLazyListState()
     val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
         actions.move(
@@ -92,37 +93,49 @@ fun LocalPlaylistScreen(
                 title = { Text("本地歌单", maxLines = 1) },
                 navigationIcon = {
                     AdaptiveDetailNavigationIcon {
-                        IconButton(onClick = actions::close) {
+                        IconButton(
+                            onClick = {
+                                if (isReordering) actions.cancelReorder() else actions.close()
+                            },
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = { showDeleteDialog = true },
-                        enabled = actions.canDeleteSelected(),
-                    ) {
-                        Icon(Icons.Filled.Delete, contentDescription = "删除歌单")
-                    }
-                    IconButton(
-                        onClick = {
-                            actions.exportSelected { file ->
-                                fileActions.exportFile?.invoke(file.fileName, file.content)
-                            }
-                        },
-                        enabled = fileActions.exportFile != null,
-                    ) {
-                        Icon(Icons.Filled.FileUpload, contentDescription = "导出歌单")
-                    }
-                    IconButton(
-                        onClick = {
-                            actions.exportSelected { file ->
-                                fileActions.shareFile?.invoke(file.fileName, file.content)
-                            }
-                        },
-                        enabled = fileActions.shareFile != null,
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = "分享歌单文件")
+                    if (isReordering) {
+                        TextButton(onClick = actions::cancelReorder) { Text("取消") }
+                        TextButton(onClick = actions::finishReorder) { Text("完成") }
+                    } else {
+                        if (canReorder) {
+                            TextButton(onClick = actions::beginReorder) { Text("排序") }
+                        }
+                        IconButton(
+                            onClick = { showDeleteDialog = true },
+                            enabled = actions.canDeleteSelected(),
+                        ) {
+                            Icon(Icons.Filled.Delete, contentDescription = "删除歌单")
+                        }
+                        IconButton(
+                            onClick = {
+                                actions.exportSelected { file ->
+                                    fileActions.exportFile?.invoke(file.fileName, file.content)
+                                }
+                            },
+                            enabled = fileActions.exportFile != null,
+                        ) {
+                            Icon(Icons.Filled.FileUpload, contentDescription = "导出歌单")
+                        }
+                        IconButton(
+                            onClick = {
+                                actions.exportSelected { file ->
+                                    fileActions.shareFile?.invoke(file.fileName, file.content)
+                                }
+                            },
+                            enabled = fileActions.shareFile != null,
+                        ) {
+                            Icon(Icons.Filled.Share, contentDescription = "分享歌单文件")
+                        }
                     }
                 },
             )
@@ -170,7 +183,11 @@ fun LocalPlaylistScreen(
                     } else if (uiState.selectedTracks.isNotEmpty()) {
                         item(key = "playlist-tracks-heading") {
                             Text(
-                                text = "歌曲 · ${uiState.selectedTracks.size} 首${if (canReorder) " · 长按拖动排序" else ""}",
+                                text = if (isReordering) {
+                                    "拖动调整顺序 · ${uiState.selectedTracks.size} 首"
+                                } else {
+                                    "歌曲 · ${uiState.selectedTracks.size} 首"
+                                },
                                 modifier = Modifier.padding(vertical = FuoSpacing.sm),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -180,17 +197,19 @@ fun LocalPlaylistScreen(
                             uiState.selectedTracks,
                             key = { _, track -> track.id },
                         ) { index, track ->
-                            ReorderableItem(reorderState, key = track.id, enabled = canReorder) { isDragging ->
+                            ReorderableItem(reorderState, key = track.id, enabled = isReordering) { isDragging ->
                                 TrackRow(
                                     track = track,
                                     downloadState = downloads.downloadStates[track.id],
                                     onClick = {
-                                        playbackQueue.playPlaylistTracks(
-                                            uiState.selectedTracks,
-                                            index,
-                                            displayPlaylist.id,
-                                            listeningContext,
-                                        )
+                                        if (!isReordering) {
+                                            playbackQueue.playPlaylistTracks(
+                                                uiState.selectedTracks,
+                                                index,
+                                                displayPlaylist.id,
+                                                listeningContext,
+                                            )
+                                        }
                                     },
                                     onAddToUpNext = { playbackQueue.addToUpNext(track) },
                                     onDownload = { downloads.download(track) },
@@ -212,9 +231,9 @@ fun LocalPlaylistScreen(
                                     } else {
                                         null
                                     },
-                                    modifier = if (canReorder) {
+                                    modifier = if (isReordering) {
                                         Modifier
-                                            .longPressDraggableHandle(onDragStopped = actions::commitReorder)
+                                            .longPressDraggableHandle()
                                             .alpha(if (isDragging) 0.85f else 1f)
                                     } else {
                                         Modifier

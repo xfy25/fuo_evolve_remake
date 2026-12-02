@@ -227,12 +227,22 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
                 title = { Text(displayPlaylist.title.ifBlank { "歌单" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AdaptiveDetailNavigationIcon {
-                        IconButton(onClick = owner::close) {
+                        IconButton(
+                            onClick = {
+                                if (state.isReordering) owner.cancelReorder() else owner.close()
+                            },
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
                     }
                 },
                 actions = {
+                    if (state.isReordering) {
+                        TextButton(onClick = owner::cancelReorder) { Text("取消") }
+                        TextButton(onClick = owner::finishReorder) { Text("完成") }
+                    } else if (owner.canReorder()) {
+                        TextButton(onClick = owner::beginReorder) { Text("排序") }
+                    }
                     if (owner.canDelete()) {
                         IconButton(onClick = { showDeleteDialog = true }) {
                             Icon(Icons.Filled.Delete, contentDescription = "删除歌单")
@@ -286,9 +296,9 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
             content = {
                 LoadingIndicator(state.isLoading)
                 state.errorMessage?.let { ProviderContentMessage(it) }
-                if (owner.canReorder()) {
+                if (state.isReordering) {
                     Text(
-                        "长按歌曲拖动可调整顺序",
+                        "拖动调整顺序，完成后保存；取消可还原",
                         modifier = Modifier.padding(horizontal = 16.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -299,13 +309,12 @@ fun ProviderPlaylistDetailRoute(playlist: ProviderPlaylist, category: ProviderFe
                     emptyMessage = "歌单暂无歌曲",
                     showEmpty = !state.isLoading && state.errorMessage == null,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    onClick = owner::play,
+                    onClick = { if (!state.isReordering) owner.play(it) },
                     onItemVisible = owner::prefetchIfNeeded,
                     canRemove = owner::canRemove,
                     onRemove = owner::remove,
-                    canReorder = owner.canReorder(),
+                    canReorder = state.isReordering,
                     onMove = owner::move,
-                    onCommitReorder = owner::commitReorder,
                 )
             },
         )
@@ -569,7 +578,6 @@ private fun ProviderDetailTrackList(
     onRemove: (MusicTrack) -> Unit = {},
     canReorder: Boolean = false,
     onMove: (Int, Int) -> Unit = { _, _ -> },
-    onCommitReorder: () -> Unit = {},
 ) {
     if (LocalAppLayoutInfo.current.useWideLayout) {
         val indexedTracks = remember(tracks) { tracks.mapIndexed { index, track -> index to track } }
@@ -611,7 +619,7 @@ private fun ProviderDetailTrackList(
                             onClick = { onClick(index) },
                             onRemove = if (canRemove(track)) ({ onRemove(track) }) else null,
                             modifier = Modifier
-                                .longPressDraggableHandle(onDragStopped = onCommitReorder)
+                                .longPressDraggableHandle()
                                 .alpha(if (isDragging) 0.85f else 1f),
                         )
                         HorizontalDivider()

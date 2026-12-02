@@ -239,6 +239,7 @@ data class ProviderPlaylistDetailFeatureState<Playlist, Category, Track>(
     val isLoading: Boolean = false,
     val favoriteState: ProviderDetailFavoriteState = ProviderDetailFavoriteState(),
     val isFavoriteLoading: Boolean = false,
+    val isReordering: Boolean = false,
     val message: String? = null,
     val errorMessage: String? = null,
 )
@@ -287,8 +288,10 @@ interface ProviderPlaylistDetailFeatureOwner<Playlist, Category, Track> {
     fun canRemove(track: Track): Boolean
     fun remove(track: Track)
     fun canReorder(): Boolean
+    fun beginReorder()
+    fun cancelReorder()
     fun move(fromIndex: Int, toIndex: Int)
-    fun commitReorder()
+    fun finishReorder()
     fun canDelete(): Boolean
     fun delete()
     fun canToggleFavorite(): Boolean
@@ -422,12 +425,31 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
             port.playlistAllowsReorder(playlist)
     }
 
+    override fun beginReorder() {
+        val current = state.value
+        if (!canReorder() || current.isReordering) return
+        reorderDirty = false
+        reorderSnapshot = current.tracks
+        mutableState.value = current.copy(isReordering = true, errorMessage = null)
+    }
+
+    override fun cancelReorder() {
+        val current = state.value
+        if (!current.isReordering) return
+        reorderDirty = false
+        mutableState.value = current.copy(
+            tracks = reorderSnapshot ?: current.tracks,
+            isReordering = false,
+            errorMessage = null,
+        )
+        reorderSnapshot = null
+    }
+
     override fun move(fromIndex: Int, toIndex: Int) {
         val current = state.value
-        if (!canReorder()) return
+        if (!current.isReordering || !canReorder()) return
         if (fromIndex !in current.tracks.indices || toIndex !in current.tracks.indices) return
         if (fromIndex == toIndex) return
-        if (!reorderDirty) reorderSnapshot = current.tracks
         val reordered = current.tracks.toMutableList()
         val moved = reordered.removeAt(fromIndex)
         reordered.add(toIndex, moved)
@@ -435,7 +457,17 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
         mutableState.value = current.copy(tracks = reordered, errorMessage = null)
     }
 
-    override fun commitReorder() {
+    override fun finishReorder() {
+        val current = state.value
+        if (!current.isReordering) return
+        mutableState.value = current.copy(isReordering = false)
+        val previousOrder = reorderSnapshot
+        reorderSnapshot = null
+        if (!reorderDirty) return
+        commitReorder(previousOrder)
+    }
+
+    private fun commitReorder(previousOrder: List<Track>?) {
         val current = state.value
         val playlist = current.playlist ?: return
         if (!canReorder()) return
@@ -449,7 +481,6 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
                 .onSuccess { result ->
                     if (state.value.playlist?.let(port::playlistId) != playlistId) return@onSuccess
                     if (result.success) {
-                        reorderSnapshot = null
                         mutableState.value = state.value.copy(
                             message = result.message.ifBlank { "已调整歌曲顺序" },
                             errorMessage = null,
@@ -458,20 +489,18 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
                     } else {
                         val error = result.message.ifBlank { "调整顺序失败" }
                         mutableState.value = state.value.copy(
-                            tracks = reorderSnapshot ?: state.value.tracks,
+                            tracks = previousOrder ?: state.value.tracks,
                             errorMessage = error,
                         )
-                        reorderSnapshot = null
                     }
                 }
                 .onFailure {
                     if (state.value.playlist?.let(port::playlistId) != playlistId) return@onFailure
                     val error = port.errorMessage(it, "调整顺序失败", port.playlistProviderId(playlist))
                     mutableState.value = state.value.copy(
-                        tracks = reorderSnapshot ?: state.value.tracks,
+                        tracks = previousOrder ?: state.value.tracks,
                         errorMessage = error,
                     )
-                    reorderSnapshot = null
                 }
         }
     }
@@ -565,7 +594,12 @@ private class DefaultProviderPlaylistDetailFeatureOwner<Playlist, Category, Trac
 
 
     private fun load(playlist: Playlist, category: Category?, reset: Boolean) {
-        if (reset) loadJob?.cancel()
+        if (reset) {
+            loadJob?.cancel()
+            reorderJob?.cancel()
+            reorderDirty = false
+            reorderSnapshot = null
+        }
         loadJob = scope.launch {
             val before = state.value
             val offset = if (reset) 0 else before.nextOffset
