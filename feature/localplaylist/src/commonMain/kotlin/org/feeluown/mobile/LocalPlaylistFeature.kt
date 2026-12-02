@@ -15,6 +15,7 @@ data class LocalPlaylistFeatureState<Track, Playlist, Preview>(
     val operationError: String? = null,
     val importPreview: Preview? = null,
     val isLoading: Boolean = false,
+    val isReordering: Boolean = false,
     val message: String? = null,
     val errorMessage: String? = null,
 )
@@ -58,8 +59,10 @@ interface LocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, Export, Resu
     fun canRemove(track: Track): Boolean
     fun remove(track: Track)
     fun canReorder(): Boolean
+    fun beginReorder()
+    fun cancelReorder()
     fun move(fromIndex: Int, toIndex: Int)
-    fun commitReorder()
+    fun finishReorder()
     fun canDeleteSelected(): Boolean
     fun deleteSelected()
     fun prepareImport(fileName: String, content: String)
@@ -107,6 +110,7 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
     private var targetTrack: Track? = null
     private var reorderJob: Job? = null
     private var reorderDirty = false
+    private var reorderSnapshot: List<Track>? = null
 
     override fun refresh() {
         scope.launch { refreshInternal(showMessage = true) }
@@ -115,6 +119,12 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
     override suspend fun loadForContent(): List<Playlist> = refreshInternal(showMessage = false)
 
     private suspend fun refreshInternal(showMessage: Boolean): List<Playlist> {
+        reorderJob?.cancel()
+        reorderDirty = false
+        reorderSnapshot = null
+        if (uiState.value.isReordering) {
+            mutableUiState.value = uiState.value.copy(isReordering = false)
+        }
         if (showMessage) publishLoading("正在加载本地歌单")
         var resultPlaylists = uiState.value.playlists
         runCatching { operations.list() }
@@ -156,11 +166,14 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
 
     override fun open(playlist: Playlist) {
         reorderJob?.cancel()
+        reorderDirty = false
+        reorderSnapshot = null
         openPlaylist()
         mutableUiState.value = uiState.value.copy(
             selectedPlaylist = playlist,
             selectedTracks = operations.tracks(playlist),
             selectedError = null,
+            isReordering = false,
             errorMessage = null,
         )
     }
@@ -168,11 +181,13 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
     override fun close() {
         reorderJob?.cancel()
         reorderDirty = false
+        reorderSnapshot = null
         closePlaylist()
         mutableUiState.value = uiState.value.copy(
             selectedPlaylist = null,
             selectedTracks = emptyList(),
             selectedError = null,
+            isReordering = false,
         )
     }
 
@@ -210,9 +225,29 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
         return current.selectedPlaylist != null && current.selectedTracks.size > 1 && !current.isLoading
     }
 
+    override fun beginReorder() {
+        val current = uiState.value
+        if (!canReorder() || current.isReordering) return
+        reorderDirty = false
+        reorderSnapshot = current.selectedTracks
+        mutableUiState.value = current.copy(isReordering = true, selectedError = null)
+    }
+
+    override fun cancelReorder() {
+        val current = uiState.value
+        if (!current.isReordering) return
+        reorderDirty = false
+        mutableUiState.value = current.copy(
+            selectedTracks = reorderSnapshot ?: current.selectedTracks,
+            isReordering = false,
+            selectedError = null,
+        )
+        reorderSnapshot = null
+    }
+
     override fun move(fromIndex: Int, toIndex: Int) {
         val current = uiState.value
-        if (!canReorder()) return
+        if (!current.isReordering || !canReorder()) return
         if (fromIndex !in current.selectedTracks.indices || toIndex !in current.selectedTracks.indices) return
         if (fromIndex == toIndex) return
         val reordered = current.selectedTracks.toMutableList()
@@ -222,7 +257,17 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
         mutableUiState.value = current.copy(selectedTracks = reordered, selectedError = null)
     }
 
-    override fun commitReorder() {
+    override fun finishReorder() {
+        val current = uiState.value
+        if (!current.isReordering) return
+        mutableUiState.value = current.copy(isReordering = false)
+        val previousOrder = reorderSnapshot
+        reorderSnapshot = null
+        if (!reorderDirty) return
+        commitReorder(previousOrder)
+    }
+
+    private fun commitReorder(previousOrder: List<Track>?) {
         val current = uiState.value
         val playlist = current.selectedPlaylist ?: return
         if (!canReorder()) return
@@ -240,7 +285,7 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
                     } else {
                         val message = operations.resultMessage(result).ifBlank { "调整顺序失败" }
                         mutableUiState.value = uiState.value.copy(
-                            selectedTracks = operations.tracks(playlist),
+                            selectedTracks = previousOrder ?: operations.tracks(playlist),
                             selectedError = message,
                         )
                         finishLoading(message)
@@ -248,7 +293,7 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
                 }
                 .onFailure { throwable ->
                     mutableUiState.value = uiState.value.copy(
-                        selectedTracks = operations.tracks(playlist),
+                        selectedTracks = previousOrder ?: operations.tracks(playlist),
                         selectedError = throwable.message ?: "调整顺序失败",
                     )
                     publishError(throwable)

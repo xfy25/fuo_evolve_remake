@@ -65,6 +65,7 @@ data class ProviderPlaylistDetailUiState(
     val isLoading: Boolean = false,
     val favoriteState: ProviderDetailFavoriteState = ProviderDetailFavoriteState(),
     val isFavoriteLoading: Boolean = false,
+    val isReordering: Boolean = false,
     val message: String? = null,
     val errorMessage: String? = null,
 )
@@ -82,8 +83,10 @@ interface ProviderPlaylistDetailController {
     fun canRemove(track: MusicTrack): Boolean
     fun remove(track: MusicTrack)
     fun canReorder(): Boolean
+    fun beginReorder()
+    fun cancelReorder()
     fun move(fromIndex: Int, toIndex: Int)
-    fun commitReorder()
+    fun finishReorder()
     fun canDelete(): Boolean
     fun delete()
     fun canToggleFavorite(): Boolean
@@ -258,8 +261,10 @@ private class BoundProviderPlaylistDetailController(
     override fun canRemove(track: MusicTrack) = owner.canRemove(track)
     override fun remove(track: MusicTrack) = owner.remove(track)
     override fun canReorder() = owner.canReorder()
+    override fun beginReorder() = owner.beginReorder()
+    override fun cancelReorder() = owner.cancelReorder()
     override fun move(fromIndex: Int, toIndex: Int) = owner.move(fromIndex, toIndex)
-    override fun commitReorder() = owner.commitReorder()
+    override fun finishReorder() = owner.finishReorder()
     override fun canDelete() = owner.canDelete()
     override fun delete() = owner.delete()
     override fun canToggleFavorite() = owner.canToggleFavorite()
@@ -494,7 +499,7 @@ private fun CoreFeatureState<ProviderFeature, ProviderContentSection, MusicTrack
 private fun CorePlaylistState<ProviderPlaylist, ProviderFeatureCategory, MusicTrack>.toUiState() = ProviderPlaylistDetailUiState(
     playlist = playlist, category = category, tracks = tracks, nextOffset = nextOffset, hasMore = hasMore,
     isLoading = isLoading, favoriteState = favoriteState, isFavoriteLoading = isFavoriteLoading,
-    message = message, errorMessage = errorMessage,
+    isReordering = isReordering, message = message, errorMessage = errorMessage,
 )
 private fun CoreTrackState<MusicTrack, ProviderComment, ProviderVideo>.toUiState() = ProviderTrackDetailUiState(
     track = track, similarTracks = similarTracks, comments = comments, video = video, relatedErrorMessage = relatedErrorMessage,
