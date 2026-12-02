@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -27,6 +28,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 data class LocalPlaylistFileActions(
     val importFile: (() -> Unit)? = null,
@@ -72,6 +76,14 @@ fun LocalPlaylistScreen(
         )
     }
     var showDeleteDialog by remember(displayPlaylist.id) { mutableStateOf(false) }
+    val canReorder = uiState.selectedPlaylist != null && uiState.selectedTracks.size > 1 && !uiState.isLoading
+    val lazyListState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(lazyListState) { from, to ->
+        actions.move(
+            (from.index - 1).coerceAtLeast(0),
+            (to.index - 1).coerceAtLeast(0),
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -150,6 +162,7 @@ fun LocalPlaylistScreen(
                 uiState.selectedError?.let { ProviderContentMessage(it) }
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    state = lazyListState,
                     verticalArrangement = Arrangement.spacedBy(FuoSpacing.xs),
                 ) {
                     if (uiState.selectedTracks.isEmpty() && !uiState.isLoading) {
@@ -157,7 +170,7 @@ fun LocalPlaylistScreen(
                     } else if (uiState.selectedTracks.isNotEmpty()) {
                         item(key = "playlist-tracks-heading") {
                             Text(
-                                text = "歌曲 · ${uiState.selectedTracks.size} 首",
+                                text = "歌曲 · ${uiState.selectedTracks.size} 首${if (canReorder) " · 长按拖动排序" else ""}",
                                 modifier = Modifier.padding(vertical = FuoSpacing.sm),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -167,38 +180,47 @@ fun LocalPlaylistScreen(
                             uiState.selectedTracks,
                             key = { _, track -> track.id },
                         ) { index, track ->
-                            TrackRow(
-                                track = track,
-                                downloadState = downloads.downloadStates[track.id],
-                                onClick = {
-                                    playbackQueue.playPlaylistTracks(
-                                        uiState.selectedTracks,
-                                        index,
-                                        displayPlaylist.id,
-                                        listeningContext,
-                                    )
-                                },
-                                onAddToUpNext = { playbackQueue.addToUpNext(track) },
-                                onDownload = { downloads.download(track) },
-                                onDeleteDownload = { downloads.deleteDownload(track) },
-                                onOpenArtist = { providerTrackActions.openTrackArtist(track) },
-                                onOpenAlbum = { providerTrackActions.openTrackAlbum(track) },
-                                onOpenDetail = if (track.sourceType == TrackSourceType.Provider) {
-                                    { providerTrackActions.openOriginalTrackDetail(track) }
-                                } else {
-                                    null
-                                },
-                                onAddToPlaylist = if (playlistActions.canAddTrackToPlaylist(track)) {
-                                    { playlistActions.openPlaylistTargetPicker(track) }
-                                } else {
-                                    null
-                                },
-                                onRemoveFromProviderPlaylist = if (actions.canRemove(track)) {
-                                    { actions.remove(track) }
-                                } else {
-                                    null
-                                },
-                            )
+                            ReorderableItem(reorderState, key = track.id, enabled = canReorder) { isDragging ->
+                                TrackRow(
+                                    track = track,
+                                    downloadState = downloads.downloadStates[track.id],
+                                    onClick = {
+                                        playbackQueue.playPlaylistTracks(
+                                            uiState.selectedTracks,
+                                            index,
+                                            displayPlaylist.id,
+                                            listeningContext,
+                                        )
+                                    },
+                                    onAddToUpNext = { playbackQueue.addToUpNext(track) },
+                                    onDownload = { downloads.download(track) },
+                                    onDeleteDownload = { downloads.deleteDownload(track) },
+                                    onOpenArtist = { providerTrackActions.openTrackArtist(track) },
+                                    onOpenAlbum = { providerTrackActions.openTrackAlbum(track) },
+                                    onOpenDetail = if (track.sourceType == TrackSourceType.Provider) {
+                                        { providerTrackActions.openOriginalTrackDetail(track) }
+                                    } else {
+                                        null
+                                    },
+                                    onAddToPlaylist = if (playlistActions.canAddTrackToPlaylist(track)) {
+                                        { playlistActions.openPlaylistTargetPicker(track) }
+                                    } else {
+                                        null
+                                    },
+                                    onRemoveFromProviderPlaylist = if (actions.canRemove(track)) {
+                                        { actions.remove(track) }
+                                    } else {
+                                        null
+                                    },
+                                    modifier = if (canReorder) {
+                                        Modifier
+                                            .longPressDraggableHandle(onDragStopped = actions::commitReorder)
+                                            .alpha(if (isDragging) 0.85f else 1f)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                            }
                         }
                     }
                 }

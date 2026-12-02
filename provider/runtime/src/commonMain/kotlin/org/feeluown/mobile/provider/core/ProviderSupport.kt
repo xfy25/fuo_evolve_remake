@@ -376,6 +376,11 @@ abstract class BaseKotlinProvider(
     override suspend fun removeTrackFromPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult =
         unsupported("当前音源不支持从歌单移除歌曲")
 
+    override suspend fun reorderTracksInPlaylist(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderMutationResult = unsupported("当前音源不支持调整歌单歌曲顺序")
+
     override suspend fun createPlaylist(name: String): ProviderMutationResult = unsupported("当前音源不支持新建歌单")
     override suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult = unsupported("当前音源不支持删除歌单")
     override suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult =
@@ -463,6 +468,10 @@ interface KotlinMusicProvider {
     suspend fun playlistOperationTargets(track: MusicTrack): List<ProviderPlaylist>
     suspend fun addTrackToPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult
     suspend fun removeTrackFromPlaylist(playlist: ProviderPlaylist, track: MusicTrack): ProviderMutationResult
+    suspend fun reorderTracksInPlaylist(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderMutationResult = ProviderMutationResult(false, "当前音源不支持调整歌单歌曲顺序")
     suspend fun createPlaylist(name: String): ProviderMutationResult
     suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult
     suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult

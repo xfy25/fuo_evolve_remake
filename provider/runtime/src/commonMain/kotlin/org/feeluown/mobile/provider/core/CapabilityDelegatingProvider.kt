@@ -105,6 +105,10 @@ class CapabilityDelegatingProvider(
         playlist: ProviderPlaylist,
         track: MusicTrack,
     ): ProviderMutationResult = library.removeTrackFromPlaylist(playlist, track)
+    override suspend fun reorderTracksInPlaylist(
+        playlist: ProviderPlaylist,
+        orderedTracks: List<MusicTrack>,
+    ): ProviderMutationResult = library.reorderTracksInPlaylist(playlist, orderedTracks)
     override suspend fun createPlaylist(name: String): ProviderMutationResult = library.createPlaylist(name)
     override suspend fun deletePlaylist(playlist: ProviderPlaylist): ProviderMutationResult = library.deletePlaylist(playlist)
     override suspend fun setSongDisliked(track: MusicTrack, disliked: Boolean): ProviderMutationResult =

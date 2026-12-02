@@ -72,6 +72,7 @@ kotlin {
             implementation(libs.compose.material3.adaptive.navigation3)
             implementation(libs.material.kolor)
             implementation(libs.compose.material.icons.extended)
+            implementation(libs.reorderable)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.androidx.lifecycle.runtime.compose)

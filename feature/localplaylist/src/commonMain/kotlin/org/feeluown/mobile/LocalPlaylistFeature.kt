@@ -1,6 +1,7 @@
 package org.feeluown.mobile.feature.localplaylist
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +25,8 @@ interface LocalPlaylistFeatureOperations<Track, Playlist, Preview, Mode, Export,
     suspend fun delete(playlist: Playlist): Result
     suspend fun addTrack(playlist: Playlist, track: Track): Result
     suspend fun removeTrack(playlist: Playlist, track: Track): Result
+    suspend fun reorderTracks(playlist: Playlist, orderedTracks: List<Track>): Result =
+        failureResult("当前平台不支持调整本地歌单顺序")
     suspend fun importPlaylist(preview: Preview, mode: Mode, replacePlaylist: Playlist?): Result
     suspend fun export(playlist: Playlist): Export
 
@@ -54,6 +57,9 @@ interface LocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, Export, Resu
     fun close()
     fun canRemove(track: Track): Boolean
     fun remove(track: Track)
+    fun canReorder(): Boolean
+    fun move(fromIndex: Int, toIndex: Int)
+    fun commitReorder()
     fun canDeleteSelected(): Boolean
     fun deleteSelected()
     fun prepareImport(fileName: String, content: String)
@@ -99,6 +105,8 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
     override val uiState: StateFlow<LocalPlaylistFeatureState<Track, Playlist, Preview>> = mutableUiState.asStateFlow()
 
     private var targetTrack: Track? = null
+    private var reorderJob: Job? = null
+    private var reorderDirty = false
 
     override fun refresh() {
         scope.launch { refreshInternal(showMessage = true) }
@@ -147,6 +155,7 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
     }
 
     override fun open(playlist: Playlist) {
+        reorderJob?.cancel()
         openPlaylist()
         mutableUiState.value = uiState.value.copy(
             selectedPlaylist = playlist,
@@ -157,6 +166,8 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
     }
 
     override fun close() {
+        reorderJob?.cancel()
+        reorderDirty = false
         closePlaylist()
         mutableUiState.value = uiState.value.copy(
             selectedPlaylist = null,
@@ -189,6 +200,57 @@ private class DefaultLocalPlaylistFeatureOwner<Track, Playlist, Preview, Mode, E
                 }
                 .onFailure { throwable ->
                     mutableUiState.value = uiState.value.copy(selectedError = throwable.message ?: "移除失败")
+                    publishError(throwable)
+                }
+        }
+    }
+
+    override fun canReorder(): Boolean {
+        val current = uiState.value
+        return current.selectedPlaylist != null && current.selectedTracks.size > 1 && !current.isLoading
+    }
+
+    override fun move(fromIndex: Int, toIndex: Int) {
+        val current = uiState.value
+        if (!canReorder()) return
+        if (fromIndex !in current.selectedTracks.indices || toIndex !in current.selectedTracks.indices) return
+        if (fromIndex == toIndex) return
+        val reordered = current.selectedTracks.toMutableList()
+        val moved = reordered.removeAt(fromIndex)
+        reordered.add(toIndex, moved)
+        reorderDirty = true
+        mutableUiState.value = current.copy(selectedTracks = reordered, selectedError = null)
+    }
+
+    override fun commitReorder() {
+        val current = uiState.value
+        val playlist = current.selectedPlaylist ?: return
+        if (!canReorder()) return
+        val orderedTracks = current.selectedTracks
+        if (!reorderDirty) return
+        reorderDirty = false
+        reorderJob?.cancel()
+        reorderJob = scope.launch {
+            publishLoading("正在调整歌曲顺序")
+            runCatching { operations.reorderTracks(playlist, orderedTracks) }
+                .onSuccess { result ->
+                    if (operations.resultSuccess(result)) {
+                        operations.resultPlaylist(result)?.let(::replacePlaylist)
+                        finishLoading(operations.resultMessage(result).ifBlank { "已调整歌曲顺序" })
+                    } else {
+                        val message = operations.resultMessage(result).ifBlank { "调整顺序失败" }
+                        mutableUiState.value = uiState.value.copy(
+                            selectedTracks = operations.tracks(playlist),
+                            selectedError = message,
+                        )
+                        finishLoading(message)
+                    }
+                }
+                .onFailure { throwable ->
+                    mutableUiState.value = uiState.value.copy(
+                        selectedTracks = operations.tracks(playlist),
+                        selectedError = throwable.message ?: "调整顺序失败",
+                    )
                     publishError(throwable)
                 }
         }
