@@ -2,7 +2,9 @@ package org.feeluown.mobile.provider.netease
 
 import io.ktor.http.Parameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -940,7 +942,8 @@ class NeteaseProvider(
         json: String,
         kind: ProviderRequestKind = ProviderRequestKind.Auth,
     ): JsonObject {
-        val payload = NeteaseWeApi.encrypt(json)
+        // The pure-Kotlin RSA/AES encryption is CPU heavy; keep it off the caller's (main) thread.
+        val payload = withContext(Dispatchers.Default) { NeteaseWeApi.encrypt(json) }
         return http.postForm(
             providerId = ID,
             url = url,

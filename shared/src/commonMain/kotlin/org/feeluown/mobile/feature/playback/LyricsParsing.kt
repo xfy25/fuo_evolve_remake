@@ -1,5 +1,14 @@
 package org.feeluown.mobile
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 data class LyricWord(
     val startMs: Long,
     val durationMs: Long,
@@ -65,6 +74,23 @@ fun composeLyricsWithRichTracks(
             append(it)
         }
     }
+}
+
+/**
+ * Parses lyrics off the main thread: the first frame renders with no lines and the parsed lines
+ * arrive on a following frame, keeping large LRC/YRC payloads out of composition.
+ */
+@Composable
+fun rememberParsedLyrics(rawLyrics: String?): List<LyricLine> {
+    var lines by remember(rawLyrics) { mutableStateOf(emptyList<LyricLine>()) }
+    LaunchedEffect(rawLyrics) {
+        lines = if (rawLyrics.isNullOrBlank()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) { parseLyrics(rawLyrics) }
+        }
+    }
+    return lines
 }
 
 fun parseLyrics(raw: String?): List<LyricLine> {

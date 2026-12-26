@@ -1,6 +1,8 @@
 package org.feeluown.mobile.provider.netease
 
 import io.ktor.http.Parameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.feeluown.mobile.ProviderPlaybackReport
@@ -46,7 +48,7 @@ internal class NeteasePlaybackReportingProvider(
                 }.toString(),
             )
         }.toString()
-        val payload = NeteaseWeApi.encrypt(request)
+        val payload = withContext(Dispatchers.Default) { NeteaseWeApi.encrypt(request) }
         val response = http.postForm(
             providerId = ID,
             url = "$BASE/weapi/relay/play/state/submit",

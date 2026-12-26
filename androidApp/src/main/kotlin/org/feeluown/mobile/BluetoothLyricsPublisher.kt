@@ -100,7 +100,6 @@ internal class BluetoothLyricsPublisher(
         anchorLyricsPositionMs = snapshot.lyricsPositionMs.coerceAtLeast(0L)
         anchorRealtimeMs = SystemClock.elapsedRealtime()
         anchorPlaying = snapshot.status == PlaybackSessionStatus.Playing
-        updateLyricsTimeline(snapshot.lyrics)
 
         if (!snapshot.shouldPublishLyrics()) {
             tickJob?.cancel()
@@ -109,6 +108,8 @@ internal class BluetoothLyricsPublisher(
             return
         }
 
+        // Only parse the lyric timeline when this compatibility mode is actually publishing.
+        updateLyricsTimeline(snapshot.lyrics)
         applyForPosition(snapshot, anchorLyricsPositionMs)
         ensureTickLoop()
     }

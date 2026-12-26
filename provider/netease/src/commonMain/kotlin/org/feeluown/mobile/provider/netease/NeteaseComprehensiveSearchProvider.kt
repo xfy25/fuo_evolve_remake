@@ -1,8 +1,10 @@
 package org.feeluown.mobile.provider.netease
 
 import io.ktor.http.Parameters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -110,9 +112,11 @@ internal class NeteaseComprehensiveSearchProvider(
     }
 
     private suspend fun multimatchBestMatches(keyword: String): List<ProviderSearchHit> {
-        val payload = NeteaseWeApi.encrypt(
-            """{"s":${jsonString(keyword)},"type":1}""",
-        )
+        val payload = withContext(Dispatchers.Default) {
+            NeteaseWeApi.encrypt(
+                """{"s":${jsonString(keyword)},"type":1}""",
+            )
+        }
         val raw = http.postForm(
             providerId = ID,
             url = "$BASE/weapi/search/suggest/multimatch",

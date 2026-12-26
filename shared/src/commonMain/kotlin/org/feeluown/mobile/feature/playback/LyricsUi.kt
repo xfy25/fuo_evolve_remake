@@ -61,7 +61,7 @@ private const val LYRIC_ALIGNMENT_SLIDER_STEPS = 23
 fun LyricsPanel(state: PlaybackState, fontSize: LyricFontSize, modifier: Modifier) {
     val lyricsPort = LocalPlaybackLyricsPort.current
     val associationState by lyricsPort.associationState.collectAsStateWithLifecycle()
-    val lines = remember(state.lyrics) { parseLyrics(state.lyrics) }
+    val lines = rememberParsedLyrics(state.lyrics)
     val listState = rememberLazyListState()
     val currentTrack = state.currentTrack
     val associationMatchesTrack = associationState.trackId == currentTrack?.id

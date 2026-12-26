@@ -54,7 +54,10 @@ class AndroidNativeAudioEngine(
     }
 
     init {
-        connectController()
+        // Do not bind the playback service here: connecting a MediaController pulls up
+        // FuoPlaybackService (ExoPlayer + MediaSession creation on the main thread) during the
+        // first composition. prepareLoading()/play()/resume() connect lazily on the first
+        // actual playback action instead.
         // Reading and decoding the persisted resume snapshot is disk + JSON work; do it off the
         // main thread and apply it once loaded instead of blocking the first composition frame.
         scope.launch {

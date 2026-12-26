@@ -84,21 +84,29 @@ jobs:
           fi
           echo "debug signer: $actual"
 
-      - name: Build arm64-v8a debug APK
+      # R8 + resource shrinking release build. The fork reuses the committed debug signing
+      # identity so release APKs install in place over earlier debug builds (same key => the
+      # Android Keystore entry and login state survive the upgrade).
+      - name: Build arm64-v8a release APK
+        env:
+          FUO_SIGNING_STORE_FILE: androidApp/fuo-debug.keystore
+          FUO_SIGNING_STORE_PASSWORD: android
+          FUO_SIGNING_KEY_ALIAS: androiddebugkey
+          FUO_SIGNING_KEY_PASSWORD: android
         run: >-
           ./gradlew
           --no-configuration-cache
           --warning-mode all
           --stacktrace
-          :androidApp:assembleDebug
+          :androidApp:assembleRelease
           -Pfuoevolve.abis=arm64-v8a
 
       - name: Verify a single APK was produced
         run: |
           set -euo pipefail
-          mapfile -t apks < <(compgen -G "androidApp/build/outputs/apk/debug/*.apk" || true)
+          mapfile -t apks < <(compgen -G "androidApp/build/outputs/apk/release/*.apk" || true)
           if [ "${#apks[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one debug APK, found ${#apks[@]}"
+            echo "::error::Expected exactly one release APK, found ${#apks[@]}"
             printf '%s\n' "${apks[@]}"
             exit 1
           fi
@@ -126,7 +134,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: fuo-evolve-arm64-v8a-debug
-          path: androidApp/build/outputs/apk/debug/*.apk
+          name: fuo-evolve-arm64-v8a-release
+          path: androidApp/build/outputs/apk/release/*.apk
           archive: false
           if-no-files-found: error

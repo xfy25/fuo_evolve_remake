@@ -226,7 +226,7 @@ private fun RuntimeMiniPlayerProgress(
 
 @Composable
 private fun RuntimeMiniPlayerLyricLine(state: PlaybackSessionState) {
-    val lines = remember(state.lyrics) { parseLyrics(state.lyrics) }
+    val lines = rememberParsedLyrics(state.lyrics)
     val currentIndex = currentLyricIndex(lines, state.lyricsPositionMs)
     val currentLine = lines.getOrNull(currentIndex)?.text?.takeIf { it.isNotBlank() } ?: return
     val lyricSpatialSpec = FuoMotion.defaultSpatialSpec<IntOffset>()

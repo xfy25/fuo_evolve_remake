@@ -6,11 +6,15 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -92,23 +96,22 @@ internal fun ProvidePlaybackColorEnvironment(
     )
     val hasCoverColor = dynamicCoverColorEnabled &&
         (isLoading || !coverImageUrl.isNullOrBlank()) && coverColorSeed != null
-    val coverColorScheme = remember(
-        coverColorSeed,
-        darkTheme,
-        hasCoverColor,
-        paletteStyle,
-        colorSpec,
-    ) {
-        if (hasCoverColor) {
-            generatedColorScheme(
-                seedColor = checkNotNull(coverColorSeed),
-                darkTheme = darkTheme,
-                paletteStyle = paletteStyle,
-                colorSpec = colorSpec,
-            )
-        } else {
-            null
-        }
+    val coverColorScheme = if (hasCoverColor) {
+        val seedColor = checkNotNull(coverColorSeed)
+        rememberGeneratedColorScheme(
+            cacheKey = "cover|${seedColor.value}|$darkTheme|${paletteStyle.name}|${colorSpec.name}",
+            fallback = if (darkTheme) darkColorScheme() else lightColorScheme(),
+            compute = {
+                generatedColorScheme(
+                    seedColor = seedColor,
+                    darkTheme = darkTheme,
+                    paletteStyle = paletteStyle,
+                    colorSpec = colorSpec,
+                )
+            },
+        )
+    } else {
+        null
     }
     CompositionLocalProvider(
         LocalPlaybackCoverTargetColorScheme provides coverColorScheme,
@@ -301,18 +304,17 @@ private fun rememberCoverColorSeed(
             return@produceState
         }
 
-        val seedColor = withContext(Dispatchers.Default) {
-            coverImage.themeColorOrNull(maxColors = COVER_THEME_MAX_COLORS)
-        }
-        val validSeedColor = seedColor?.takeIf {
-            hasAccessibleContrast(
-                generatedColorScheme(
-                    seedColor = it,
-                    darkTheme = darkTheme,
-                    paletteStyle = paletteStyle,
-                    colorSpec = colorSpec,
-                ),
-            )
+        val validSeedColor = withContext(Dispatchers.Default) {
+            coverImage.themeColorOrNull(maxColors = COVER_THEME_MAX_COLORS)?.takeIf { seedColor ->
+                hasAccessibleContrast(
+                    generatedColorScheme(
+                        seedColor = seedColor,
+                        darkTheme = darkTheme,
+                        paletteStyle = paletteStyle,
+                        colorSpec = colorSpec,
+                    ),
+                )
+            }
         }
 
         if (validSeedColor != null) {
@@ -343,29 +345,79 @@ private fun fuoColorScheme(
     } else {
         null
     }
-    return remember(themeColorScheme, darkTheme, paletteStyle, colorSpec, platformPrimary) {
-        if (platformPrimary != null) {
-            val generated = generatedColorScheme(
-                seedColor = platformPrimary,
+    return rememberGeneratedColorScheme(
+        cacheKey = "app|${themeColorScheme.name}|${platformPrimary?.value}|$darkTheme|${paletteStyle.name}|${colorSpec.name}",
+        fallback = if (darkTheme) darkColorScheme() else lightColorScheme(),
+        compute = {
+            resolveFuoColorScheme(
+                themeColorScheme = themeColorScheme,
                 darkTheme = darkTheme,
                 paletteStyle = paletteStyle,
                 colorSpec = colorSpec,
+                platformPrimary = platformPrimary,
             )
-            if (hasAccessibleContrast(generated)) {
-                return@remember generated
-            }
-        }
-        presetColorScheme(
-            preset = if (themeColorScheme == ThemeColorScheme.Dynamic) {
-                ThemeColorScheme.ExpressiveDefault
-            } else {
-                themeColorScheme
-            },
+        },
+    )
+}
+
+private fun resolveFuoColorScheme(
+    themeColorScheme: ThemeColorScheme,
+    darkTheme: Boolean,
+    paletteStyle: ThemePaletteStyle,
+    colorSpec: ThemeColorSpec,
+    platformPrimary: Color?,
+): ColorScheme {
+    if (platformPrimary != null) {
+        val generated = generatedColorScheme(
+            seedColor = platformPrimary,
             darkTheme = darkTheme,
             paletteStyle = paletteStyle,
             colorSpec = colorSpec,
         )
+        if (hasAccessibleContrast(generated)) {
+            return generated
+        }
     }
+    return presetColorScheme(
+        preset = if (themeColorScheme == ThemeColorScheme.Dynamic) {
+            ThemeColorScheme.ExpressiveDefault
+        } else {
+            themeColorScheme
+        },
+        darkTheme = darkTheme,
+        paletteStyle = paletteStyle,
+        colorSpec = colorSpec,
+    )
+}
+
+/**
+ * materialkolor's tonal palette generation is pure CPU work that used to run inside composition.
+ * Compute each scheme once on Dispatchers.Default and cache it; the first frame uses a cheap
+ * baseline scheme and the generated one swaps in when ready.
+ */
+private object GeneratedColorSchemeCache {
+    private val mutex = Mutex()
+    private val schemes = mutableMapOf<String, ColorScheme>()
+
+    suspend fun getOrCompute(key: String, compute: () -> ColorScheme): ColorScheme {
+        mutex.withLock { schemes[key] }?.let { return it }
+        val computed = withContext(Dispatchers.Default) { compute() }
+        mutex.withLock { schemes[key] = computed }
+        return computed
+    }
+}
+
+@Composable
+private fun rememberGeneratedColorScheme(
+    cacheKey: String,
+    fallback: ColorScheme,
+    compute: () -> ColorScheme,
+): ColorScheme {
+    val state = remember { mutableStateOf(fallback) }
+    LaunchedEffect(cacheKey) {
+        state.value = GeneratedColorSchemeCache.getOrCompute(cacheKey, compute)
+    }
+    return state.value
 }
 
 @Composable
