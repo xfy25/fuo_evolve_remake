@@ -1,6 +1,6 @@
 package org.feeluown.mobile
 
-internal fun createPlaybackUiGraph(
+fun createPlaybackUiGraph(
     navigation: PlaybackNavigationPort,
     presentation: PlaybackPresentationPort,
     queue: PlaybackQueueUiPort,
@@ -26,7 +26,7 @@ internal fun createPlaybackUiGraph(
     quality = quality,
 )
 
-internal fun createProviderDetailUiGraph(
+fun createProviderDetailUiGraph(
     owners: ProviderDetailOwners,
     playbackQueue: PlaybackQueueUiPort,
     downloads: DownloadActionPort,
@@ -40,7 +40,7 @@ internal fun createProviderDetailUiGraph(
     providerTrackActions = providerTrackActions,
 )
 
-internal fun createHomeUiGraph(
+fun createHomeUiGraph(
     home: HomeFeatureController,
     providerCatalog: ProviderCatalogFeatureController,
     playbackQueue: PlaybackQueueUiPort,

@@ -18,9 +18,11 @@ import io.ktor.http.content.TextContent
 import io.ktor.http.formUrlEncode
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlin.math.min
@@ -195,13 +197,29 @@ class ProviderResponseCache(
 }
 
 class ProviderHttpClient(
-    private val httpClient: HttpClient = createProviderHttpClient(),
+    httpClient: HttpClient? = null,
     private val cache: ProviderResponseCache = ProviderResponseCache(),
     private val persistentCache: ProviderPersistentCache? = null,
     private val retryPolicy: ProviderRetryPolicy = ProviderRetryPolicy(),
     private val nowMillis: () -> Long = { currentTimeMillis() },
     private val random: () -> Double = { Random.nextDouble() },
 ) {
+    private val providedHttpClient = httpClient
+    private val clientMutex = Mutex()
+    private var createdHttpClient: HttpClient? = null
+
+    /**
+     * Creating the Ktor/OkHttp engine allocates dispatchers, connection pools and engine classes.
+     * Defer it to the first request and build it on Dispatchers.Default so Android never pays that
+     * cost on the main thread during startup composition.
+     */
+    private suspend fun resolveHttpClient(): HttpClient {
+        providedHttpClient?.let { return it }
+        createdHttpClient?.let { return it }
+        return clientMutex.withLock {
+            createdHttpClient ?: withContext(Dispatchers.Default) { createProviderHttpClient() }.also { createdHttpClient = it }
+        }
+    }
     suspend fun getText(
         providerId: String,
         url: String,
@@ -265,7 +283,9 @@ class ProviderHttpClient(
 
     suspend fun clearMemoryCache() = cache.clear()
 
-    fun close() = httpClient.close()
+    fun close() {
+        (providedHttpClient ?: createdHttpClient)?.close()
+    }
 
     private suspend fun execute(
         providerId: String,
@@ -293,7 +313,7 @@ class ProviderHttpClient(
         var lastFailure: ProviderNetworkException? = null
         for (attempt in 0 until retryCount(kind)) {
             try {
-                val response = httpClient.request(url) {
+                val response = resolveHttpClient().request(url) {
                     this.method = method
                     headers.forEach { (name, value) -> header(name, value) }
                     if (body != null) setBody(body)

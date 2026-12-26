@@ -1,11 +1,15 @@
 package org.feeluown.mobile.feature.providercatalog
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 enum class ProviderCatalogDisplaySection {
     Search,
@@ -155,7 +159,6 @@ private class DefaultProviderCatalogFeatureOwner<Provider, Feature, Capability, 
                 repository.updateEnabledProviders(enabled)
                 catalogProviders = repository.providers().sortedWith(providerComparator(settings.providerOrderIds))
                 sessions.updateProviders(catalogProviders)
-                refreshProviderSessions(catalogProviders)
                 catalogCapabilities = repository.capabilities().associateBy(repository::capabilityProviderId)
                 catalogFeatures = repository.features()
             }.onFailure { throwable ->
@@ -164,6 +167,9 @@ private class DefaultProviderCatalogFeatureOwner<Provider, Feature, Capability, 
             initialized = true
             loading = false
             publish()
+            // Remote auth checks run concurrently with their own short timeout and never gate
+            // catalog initialization: the session state was already seeded from local credentials.
+            refreshProviderSessions(catalogProviders)
         }
     }
 
@@ -228,8 +234,23 @@ private class DefaultProviderCatalogFeatureOwner<Provider, Feature, Capability, 
     }
 
     private suspend fun refreshProviderSessions(providers: List<Provider>) {
-        providers.forEach { provider ->
-            runCatching { sessions.refresh(repository.providerId(provider)) }
+        if (providers.isEmpty()) return
+        coroutineScope {
+            providers.forEach { provider ->
+                launch {
+                    try {
+                        withTimeout(PROVIDER_SESSION_REFRESH_TIMEOUT_MS) {
+                            sessions.refresh(repository.providerId(provider))
+                        }
+                    } catch (_: TimeoutCancellationException) {
+                        // Keep the locally derived login state for slow providers.
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (_: Throwable) {
+                        // ProviderSessionRepository already records the per-provider error state.
+                    }
+                }
+            }
         }
     }
 
@@ -267,6 +288,8 @@ private class DefaultProviderCatalogFeatureOwner<Provider, Feature, Capability, 
             .thenBy(repository::providerName)
     }
 }
+
+private const val PROVIDER_SESSION_REFRESH_TIMEOUT_MS = 3_000L
 
 fun normalizedEnabledProviderIds(
     configuredProviderIds: Set<String>,

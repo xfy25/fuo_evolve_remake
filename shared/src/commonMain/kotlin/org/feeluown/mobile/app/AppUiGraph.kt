@@ -110,7 +110,7 @@ fun createAppUiGraph(
  * Creates a graph whose feature owners are resolved only when the corresponding UI surface reads
  * them. Desktop uses this to keep onboarding and the initial loading screen small.
  */
-internal fun createLazyAppUiGraph(
+fun createLazyAppUiGraph(
     playbackSession: () -> PlaybackSession,
     playback: () -> PlaybackUiGraph,
     providerDetail: () -> ProviderDetailUiGraph,

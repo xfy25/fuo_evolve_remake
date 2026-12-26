@@ -86,7 +86,6 @@ class MainActivity : ComponentActivity() {
 
             val lifecycleOwner = LocalLifecycleOwner.current
             val appUiState by appViewModel.uiState.collectAsStateWithLifecycle()
-            val appShellHandlesBack by appViewModel.handlesTransientBack.collectAsStateWithLifecycle()
             val systemDark = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
             SideEffect { configureSystemBars(resolveDarkTheme(appUiState.themeMode, systemDark)) }
             DisposableEffect(lifecycleOwner) {
@@ -198,9 +197,10 @@ class MainActivity : ComponentActivity() {
                 pendingLocalPlaylistExport = null
             }
 
-            val pageBackEnabled = appUiState.backStack.size > 1
-            BackHandler(enabled = appShellHandlesBack || pageBackEnabled) {
-                appViewModel.onBack()
+            // Resolve back handling lazily inside onBack(): collecting hasTransientBack here would
+            // construct the back coordinator (and every overlay controller) on the first frame.
+            BackHandler(enabled = appUiState.isInitialized) {
+                if (!appViewModel.onBack()) finish()
             }
 
             LaunchedEffect(Unit) {
@@ -285,11 +285,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            BackHandler(
-                enabled = !appShellHandlesBack && !pageBackEnabled,
-            ) {
-                finish()
-            }
         }
     }
 

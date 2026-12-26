@@ -33,6 +33,7 @@ class KotlinProviderRepository :
     private val providerMap: Map<String, Lazy<KotlinMusicProvider>>
     private var enabledProviderIds: Set<String> = DEFAULT_ENABLED_PROVIDER_IDS
     private var initialized = false
+    private var credentialsMigrated = false
     private var wifiAudioQualityPolicy = DEFAULT_WIFI_AUDIO_QUALITY_POLICY
     private var cellularAudioQualityPolicy = DEFAULT_CELLULAR_AUDIO_QUALITY_POLICY
 
@@ -57,10 +58,17 @@ class KotlinProviderRepository :
     override suspend fun initialize() {
         stateMutex.withLock {
             if (initialized) return
-            credentials.migrateLegacyIfNeeded()
+            ensureCredentialsMigratedLocked()
             enabledProviderIds.forEach { providerMap[it]?.value?.initialize() }
             initialized = true
         }
+    }
+
+    /** Legacy credential migration only needs to run once per repository lifetime. */
+    private suspend fun ensureCredentialsMigratedLocked() {
+        if (credentialsMigrated) return
+        credentials.migrateLegacyIfNeeded()
+        credentialsMigrated = true
     }
 
     override suspend fun availableProviders(): List<ProviderInfo> = ProviderComposition.providerInfos()
@@ -69,11 +77,16 @@ class KotlinProviderRepository :
         val next = providerIds
             .intersect(providerMap.keys)
             .ifEmpty { DEFAULT_ENABLED_PROVIDER_IDS.intersect(providerMap.keys) }
-        stateMutex.withLock {
-            enabledProviderIds = next
-            initialized = false
+        val needsInitialize = stateMutex.withLock {
+            if (next == enabledProviderIds && initialized) {
+                false
+            } else {
+                enabledProviderIds = next
+                initialized = false
+                true
+            }
         }
-        initialize()
+        if (needsInitialize) initialize()
     }
 
     override suspend fun providers(): List<ProviderInfo> {
@@ -158,6 +171,22 @@ class KotlinProviderRepository :
     }
 
     override suspend fun authState(providerId: String): ProviderAuthState = requireProvider(providerId).authState()
+
+    override suspend fun localAuthState(providerId: String): ProviderAuthState? {
+        val provider = providerMap[providerId]?.value ?: return null
+        val credentials = credentials.read(providerId)
+        return ProviderAuthState(
+            providerId = providerId,
+            providerName = provider.info.providerName,
+            isLoggedIn = credentials != null && (
+                credentials.cookies.isNotEmpty() ||
+                    !credentials.authorization.isNullOrBlank() ||
+                    !credentials.cookieHeader.isNullOrBlank() ||
+                    !credentials.headerFileJson.isNullOrBlank() ||
+                    credentials.hasOAuthAccess()
+                ),
+        )
+    }
 
     override suspend fun refreshAuthState(providerId: String): ProviderAuthState = requireProvider(providerId).authState()
 

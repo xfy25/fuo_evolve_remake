@@ -9,11 +9,13 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 class AndroidNativeAudioEngine(
@@ -21,21 +23,19 @@ class AndroidNativeAudioEngine(
     private val scope: CoroutineScope,
 ) : PlaybackEngine, PlaybackStartReasonAwareEngine {
     private val playbackResumeStore = AndroidPlaybackResumeStore(context)
-    private var restoredSession: AndroidPlaybackResumeSnapshot? = playbackResumeStore.load()
-    private val startupState = PlaybackStartupStateMachine(
-        restoredTrackId = restoredSession?.currentTrack?.id,
-        restoredGeneration = restoredSession?.plan?.generation ?: 0L,
-    )
-    private val mutableState = MutableStateFlow(restoredSession?.toPlaybackState() ?: PlaybackState())
+    @Volatile
+    private var restoredSession: AndroidPlaybackResumeSnapshot? = null
+    private val startupState = PlaybackStartupStateMachine()
+    private val mutableState = MutableStateFlow(PlaybackState())
     private var rawAudioQuality: String? = null
     private var mediaController: MediaController? = null
     private var controllerConnecting = false
     private var pendingLockScreenLyrics: PendingLockScreenLyrics? = null
     private var colorOsTranslationAvailable = false
-    private var activePlan: PlaybackPlan? = restoredSession?.plan
+    private var activePlan: PlaybackPlan? = null
     private var pendingResumePositionMs: Long? = null
     private var lastPersistedIdentity: String? = null
-    private var lastPersistedPositionMs: Long = restoredSession?.positionMs ?: 0L
+    private var lastPersistedPositionMs: Long = 0L
     private var restoredRepublishSerial = 0L
 
     override val state: StateFlow<PlaybackState> = mutableState.asStateFlow()
@@ -55,6 +55,12 @@ class AndroidNativeAudioEngine(
 
     init {
         connectController()
+        // Reading and decoding the persisted resume snapshot is disk + JSON work; do it off the
+        // main thread and apply it once loaded instead of blocking the first composition frame.
+        scope.launch {
+            val session = withContext(Dispatchers.IO) { playbackResumeStore.load() }
+            applyInitialRestoredSession(session)
+        }
         scope.launch {
             FuoPlaybackService.audioDecoderInfo.collect { audioDecoderInfo ->
                 mutableState.value = mutableState.value.copy(audioDecoderInfo = audioDecoderInfo)
@@ -142,6 +148,22 @@ class AndroidNativeAudioEngine(
 
     override fun prepareLoading(track: MusicTrack) {
         prepareLoading(track, PlaybackStartReason.RESTORE_SESSION)
+    }
+
+    /**
+     * Applies the asynchronously loaded resume snapshot only when nothing else has claimed the
+     * session yet (initial idle phase, no user start and no live service track).
+     */
+    private fun applyInitialRestoredSession(session: AndroidPlaybackResumeSnapshot?) {
+        if (session == null) return
+        if (startupState.phase != PlaybackStartupPhase.Idle || restoredSession != null) return
+        if (mutableState.value.currentTrack != null) return
+        restoredSession = session
+        activePlan = session.plan
+        lastPersistedPositionMs = session.positionMs
+        startupState.markRestored(session.currentTrack.id, session.plan.generation)
+        publishRestoredState(session)
+        applyPendingLockScreenLyrics()
     }
 
     override fun prepareLoading(track: MusicTrack, reason: PlaybackStartReason) {

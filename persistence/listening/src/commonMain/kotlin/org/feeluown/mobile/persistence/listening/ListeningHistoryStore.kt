@@ -35,7 +35,9 @@ class SqlDelightListeningHistoryStore(
     driverFactory: ListeningHistoryDriverFactory,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ListeningHistoryRepository {
-    private val database = ListeningHistoryDatabase(driverFactory.createDriver())
+    // Open the SQLite driver on first use inside the IO/default dispatcher instead of on the
+    // construction thread (Android built this store during the first composition frame).
+    private val database by lazy { ListeningHistoryDatabase(driverFactory.createDriver()) }
     private val mutex = Mutex()
 
     override suspend fun upsert(record: ListeningHistoryRecord) {

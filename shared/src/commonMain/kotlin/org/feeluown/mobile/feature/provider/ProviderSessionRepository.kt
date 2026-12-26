@@ -1,5 +1,6 @@
 package org.feeluown.mobile
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,32 +75,49 @@ interface ProviderSessionRepository {
     ): ProviderAuthState = loginWithOAuthJson("ytmusic", oauthJson, clientId, clientSecret)
 }
 
-/** Serializes provider auth mutations so slow refreshes cannot overwrite newer login/logout state. */
+/**
+ * Serializes provider auth mutations per provider so slow refreshes cannot overwrite newer
+ * login/logout state for the same provider, while different providers refresh concurrently.
+ */
 class DefaultProviderSessionRepository(
     private val providerRepository: ProviderAuthRepository,
 ) : ProviderSessionRepository {
-    private val operationMutex = Mutex()
+    private val stateMutex = Mutex()
+    private val providerMutexes = mutableMapOf<String, Mutex>()
     private val mutableState = MutableStateFlow(ProviderSessionState())
 
     override val state: StateFlow<ProviderSessionState> = mutableState.asStateFlow()
 
     override suspend fun updateProviders(providers: List<ProviderInfo>) {
-        operationMutex.withLock {
+        // Seed the initial login state from locally stored credentials (no network) so catalog and
+        // home gating can proceed immediately; the remote auth check follows in the background.
+        val localStates = providers.associate { provider ->
+            provider.providerId to runCatching { providerRepository.localAuthState(provider.providerId) }.getOrNull()
+        }
+        stateMutex.withLock {
             val providerIds = providers.mapTo(mutableSetOf()) { it.providerId }
             val current = mutableState.value
             mutableState.value = current.copy(
                 providers = providers,
                 authStates = providers.associate { provider ->
-                    provider.providerId to (current.authStates[provider.providerId] ?: ProviderAuthState(
-                        providerId = provider.providerId,
-                        providerName = provider.providerName,
-                        isLoggedIn = false,
-                    ))
+                    provider.providerId to (
+                        current.authStates[provider.providerId]
+                            ?: localStates[provider.providerId]
+                            ?: ProviderAuthState(
+                                providerId = provider.providerId,
+                                providerName = provider.providerName,
+                                isLoggedIn = false,
+                            )
+                        )
                 },
                 operations = current.operations.filterKeys(providerIds::contains),
                 errors = current.errors.filterKeys(providerIds::contains),
             )
         }
+    }
+
+    private suspend fun providerMutex(providerId: String): Mutex = stateMutex.withLock {
+        providerMutexes.getOrPut(providerId) { Mutex() }
     }
 
     override suspend fun refresh(providerId: String, refreshUserInfo: Boolean): ProviderAuthState =
@@ -159,30 +177,42 @@ class DefaultProviderSessionRepository(
         providerId: String,
         operation: ProviderSessionOperation,
         block: suspend () -> ProviderAuthState,
-    ): ProviderAuthState = operationMutex.withLock {
-        val before = mutableState.value
-        mutableState.value = before.copy(
-            operations = before.operations + (providerId to operation),
-            errors = before.errors - providerId,
-        )
+    ): ProviderAuthState = providerMutex(providerId).withLock {
+        stateMutex.withLock {
+            val before = mutableState.value
+            mutableState.value = before.copy(
+                operations = before.operations + (providerId to operation),
+                errors = before.errors - providerId,
+            )
+        }
         try {
             val authState = block()
-            val current = mutableState.value
-            mutableState.value = current.copy(
-                authStates = current.authStates + (providerId to authState),
-                operations = current.operations - providerId,
-                errors = current.errors - providerId,
-            )
+            stateMutex.withLock {
+                val current = mutableState.value
+                mutableState.value = current.copy(
+                    authStates = current.authStates + (providerId to authState),
+                    operations = current.operations - providerId,
+                    errors = current.errors - providerId,
+                )
+            }
             authState
+        } catch (cancellation: CancellationException) {
+            stateMutex.withLock {
+                val current = mutableState.value
+                mutableState.value = current.copy(operations = current.operations - providerId)
+            }
+            throw cancellation
         } catch (throwable: Throwable) {
-            val current = mutableState.value
-            val failureMessage = throwable.providerFailureOrNull(providerId)?.userMessage
-                ?: throwable.message
-                ?: throwable::class.simpleName.orEmpty()
-            mutableState.value = current.copy(
-                operations = current.operations - providerId,
-                errors = current.errors + (providerId to failureMessage),
-            )
+            stateMutex.withLock {
+                val current = mutableState.value
+                val failureMessage = throwable.providerFailureOrNull(providerId)?.userMessage
+                    ?: throwable.message
+                    ?: throwable::class.simpleName.orEmpty()
+                mutableState.value = current.copy(
+                    operations = current.operations - providerId,
+                    errors = current.errors + (providerId to failureMessage),
+                )
+            }
             throw throwable
         }
     }

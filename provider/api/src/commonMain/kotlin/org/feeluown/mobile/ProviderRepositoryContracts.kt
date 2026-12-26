@@ -159,6 +159,12 @@ interface ProviderLibraryRepository {
 /** Provider authentication surface independent of any concrete provider implementation. */
 interface ProviderAuthRepository {
     suspend fun authState(providerId: String): ProviderAuthState
+    /**
+     * Network-free login state derived from locally stored credentials. Used to seed the session
+     * state immediately on startup so home gating does not wait for remote auth checks.
+     * Returns null when the provider cannot answer without a network call.
+     */
+    suspend fun localAuthState(providerId: String): ProviderAuthState? = null
     suspend fun refreshAuthState(providerId: String): ProviderAuthState = authState(providerId)
     suspend fun loginWithCookies(providerId: String, cookiesJson: String): ProviderAuthState
     suspend fun loginWithHeaders(providerId: String, authorization: String, cookie: String): ProviderAuthState {

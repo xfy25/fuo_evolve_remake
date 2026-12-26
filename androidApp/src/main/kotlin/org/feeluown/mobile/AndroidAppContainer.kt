@@ -385,34 +385,57 @@ internal class AndroidAppContainer(
     private val playbackSession: PlaybackSession by lazy(::wirePlaybackRuntime)
 
     val appUiGraph: AppUiGraph by lazy {
-        createAppUiGraph(
-            playbackSession = playbackSession,
-            playbackNavigationPort = playbackFeatureOwner.navigation,
-            playbackPresentationPort = playbackPresentationPort,
-            playbackQueueUiPort = playbackFeatureOwner.transport,
-            playbackSleepTimerPort = playbackFeatureOwner.sleepTimer,
-            downloadActionPort = downloadActionPort,
-            playlistActionPort = playlistActionPort,
-            providerTrackActionPort = providerTrackActionPort,
-            localMusicActionPort = localMusicFeatureController,
-            playbackLyricsPort = playbackFeatureOwner.lyrics,
-            replacementActionPort = playbackFeatureOwner.replacement,
-            playbackQualityPort = playbackQualityPort,
-            debugLogFeatureController = debugLogFeatureController,
-            providerCatalogFeatureController = providerCatalogFeatureController,
-            providerAuthFeatureController = providerAuthFeatureController,
-            settingsFeatureController = settingsFeatureController,
-            onboardingFeatureController = onboardingFeatureController,
-            providerDetailOwners = providerDetailOwners,
-            localMusicFeatureController = localMusicFeatureController,
-            localPlaylistFeatureController = localPlaylistFeatureController,
-            homeFeatureController = homeFeatureController,
-            sharedResourceActionPort = sharedResourceActionPort,
-            searchController = searchController,
-            searchAppPort = searchAppPort,
-            recognitionController = recognitionController,
-            recognitionAppPort = recognitionAppPort,
-            playlistMigrationFeatureController = playlistMigrationFeatureController,
+        // Keep the initial loading screen cheap: build feature owners only when the shell first
+        // reads them instead of constructing the whole graph inside the first composition frame.
+        createLazyAppUiGraph(
+            playbackSession = { playbackSession },
+            playback = {
+                createPlaybackUiGraph(
+                    navigation = playbackFeatureOwner.navigation,
+                    presentation = playbackPresentationPort,
+                    queue = playbackFeatureOwner.transport,
+                    sleepTimer = playbackFeatureOwner.sleepTimer,
+                    downloads = downloadActionPort,
+                    playlists = playlistActionPort,
+                    providerTrackActions = providerTrackActionPort,
+                    localMusicActions = localMusicFeatureController,
+                    lyrics = playbackFeatureOwner.lyrics,
+                    replacement = playbackFeatureOwner.replacement,
+                    quality = playbackQualityPort,
+                )
+            },
+            providerDetail = {
+                createProviderDetailUiGraph(
+                    owners = providerDetailOwners,
+                    playbackQueue = playbackFeatureOwner.transport,
+                    downloads = downloadActionPort,
+                    playlists = playlistActionPort,
+                    providerTrackActions = providerTrackActionPort,
+                )
+            },
+            home = {
+                createHomeUiGraph(
+                    home = homeFeatureController,
+                    providerCatalog = providerCatalogFeatureController,
+                    playbackQueue = playbackFeatureOwner.transport,
+                    downloads = downloadActionPort,
+                    playlists = playlistActionPort,
+                    providerTrackActions = providerTrackActionPort,
+                    localPlaylist = localPlaylistFeatureController,
+                    localMusic = localMusicFeatureController,
+                )
+            },
+            search = { SearchRouteGraph(searchController, searchAppPort) },
+            recognition = { RecognitionRouteGraph(recognitionController, recognitionAppPort) },
+            debugLogs = { debugLogFeatureController },
+            providerCatalog = { providerCatalogFeatureController },
+            providerAuth = { providerAuthFeatureController },
+            settings = { settingsFeatureController },
+            onboarding = { onboardingFeatureController },
+            localMusic = { localMusicFeatureController },
+            localPlaylist = { localPlaylistFeatureController },
+            sharedResources = { sharedResourceActionPort },
+            playlistMigration = { playlistMigrationFeatureController },
         )
     }
 
@@ -435,8 +458,8 @@ internal class AndroidAppContainer(
         FuoAppViewModel(
             settingsRepository = settingsRepository,
             navigator = navigator,
-            recognitionController = recognitionController,
-            backCoordinator = appBackCoordinator,
+            recognitionControllerFactory = { recognitionController },
+            backCoordinatorFactory = { appBackCoordinator },
         )
     }
 
@@ -448,8 +471,15 @@ internal class AndroidAppContainer(
             startFailureSource = playbackFeatureOwner.startFailureSource,
             scope = appScope,
         )
-        settingsFeatureController.setStatusBarLyricsAvailability(isLyriconInstalled(context))
-        settingsFeatureController.setBluetoothLyricsAvailability(true)
+        // PackageManager lookups and the settings controller graph are cold-path work. Build them
+        // off the main thread so they never land inside the first playback/home frames.
+        appScope.launch {
+            val statusBarLyricsAvailable = withContext(Dispatchers.IO) { isLyriconInstalled(context) }
+            withContext(Dispatchers.IO) {
+                settingsFeatureController.setStatusBarLyricsAvailability(statusBarLyricsAvailable)
+                settingsFeatureController.setBluetoothLyricsAvailability(true)
+            }
+        }
         lyriconLyricsPublisher = LyriconLyricsPublisher(
             context = context,
             playbackSession = session,
