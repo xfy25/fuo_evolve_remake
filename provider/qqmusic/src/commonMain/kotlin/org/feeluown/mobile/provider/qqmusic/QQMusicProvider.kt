@@ -157,7 +157,7 @@ class QQMusicProvider(
         val actual = playlist(
             identifier = detail.string("disstid").ifBlank { identifier },
             title = detail.string("dissname").ifBlank { playlist.title },
-            coverUrl = detail.stringOrNull("logo"),
+            coverUrl = detail.stringOrNull("logo")?.takeIf { it.isNotBlank() } ?: playlist.coverUrl,
             description = detail.string("desc"),
             playCount = detail.long("visitnum"),
             trackCount = detail.int("songnum") ?: songItems.size,

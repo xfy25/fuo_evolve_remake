@@ -43,7 +43,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private const val MEMORY_CACHE_BYTES = 24 * 1024 * 1024
 private const val FAILED_CACHE_ENTRIES = 512
 private const val FAILED_CACHE_RETRY_MS = 8_000L
 private const val COVER_LOAD_ATTEMPTS = 3
@@ -91,18 +90,22 @@ actual fun PlatformCoverArt(
 internal actual fun rememberPlatformCoverImage(imageUrl: String?, maxSizePx: Int): ImageBitmap? {
     val context = LocalContext.current
     val normalizedSizePx = normalizedCoverImageTargetSizePx(maxSizePx)
-    val requestKey = imageUrl?.let { coverImageCacheKey(it, normalizedSizePx) }
-    var image by remember(requestKey) { mutableStateOf<ImageBitmap?>(null) }
+    val url = imageUrl?.takeIf { it.isNotBlank() }
+    val requestKey = url?.let(::coverImageSourceKey)
+    var image by remember(requestKey) {
+        mutableStateOf<ImageBitmap?>(requestKey?.let { PlatformCoverImageCache.peek(it, normalizedSizePx) })
+    }
 
-    LaunchedEffect(requestKey) {
-        val url = imageUrl?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        val key = requireNotNull(requestKey)
+    LaunchedEffect(requestKey, normalizedSizePx) {
+        if (url == null || requestKey == null) return@LaunchedEffect
         // A single timeout used to leave a permanent placeholder: nothing
         // re-triggers the loader once the composable has settled. Retry a few
         // times, spaced past the failure-cache window, before giving up.
         repeat(COVER_LOAD_ATTEMPTS) { attempt ->
             val loaded = try {
-                PlatformCoverImageCache.getOrLoad(key) { loadCover(context, url, normalizedSizePx) }
+                PlatformCoverImageCache.getOrLoad(requestKey, normalizedSizePx) {
+                    loadCover(context, url, normalizedSizePx)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
@@ -124,9 +127,8 @@ private suspend fun loadCover(
     imageUrl: String,
     maxSizePx: Int,
 ): ImageBitmap? = withContext(Dispatchers.IO) {
-    val cacheKey = coverImageCacheKey(imageUrl, maxSizePx)
-    CoverArtMemoryCache.get(cacheKey)?.let { return@withContext it }
-    if (CoverArtMemoryCache.isFailed(cacheKey)) return@withContext null
+    val sourceKey = coverImageSourceKey(imageUrl)
+    if (CoverArtFailureCache.isFailed(sourceKey)) return@withContext null
     val uri = Uri.parse(imageUrl)
     val image = when (uri.scheme) {
         "fuo-cover" -> {
@@ -140,27 +142,25 @@ private suspend fun loadCover(
         "http", "https" -> loadDirectCover(context, imageUrl, maxSizePx)
         else -> null
     }
-    if (image != null) {
-        CoverArtMemoryCache.put(cacheKey, image)
-    } else {
+    if (image == null) {
         AppLogger.w(COVER_LOG_TAG, "Cover load failed ${coverLogSource(imageUrl)} stage=all-sources sizePx=$maxSizePx")
-        CoverArtMemoryCache.markFailed(cacheKey)
+        CoverArtFailureCache.markFailed(sourceKey)
     }
     image
 }
 
 private fun loadDirectCover(context: Context, imageUrl: String, maxSizePx: Int): ImageBitmap? {
-    val cacheKey = coverImageCacheKey(imageUrl, maxSizePx)
-    CoverArtMemoryCache.get(cacheKey)?.let { return it }
-    if (CoverArtMemoryCache.isFailed(cacheKey)) return null
-    val requestUrls = coverImageRequestUrls(imageUrl, maxSizePx)
+    val requestUrls = coverImageRequestUrls(imageUrl, coverImageSizeBucketPx(maxSizePx))
     val uri = Uri.parse(requestUrls.first())
     val image = try {
         when (uri.scheme) {
             "content" -> decodeSampledStream({ context.contentResolver.openInputStream(uri) }, maxSizePx)?.asImageBitmap()
             "file" -> uri.path?.let { decodeSampledFile(File(it), maxSizePx) }?.asImageBitmap()
-            "http", "https" -> requestUrls.firstNotNullOfOrNull { requestUrl ->
-                loadCachedRemoteCover(context, requestUrl, maxSizePx)
+            "http", "https" -> {
+                val diskCacheKey = coverImageDiskCacheKey(imageUrl, maxSizePx)
+                requestUrls.firstNotNullOfOrNull { requestUrl ->
+                    loadCachedRemoteCover(context, diskCacheKey, requestUrl, maxSizePx)
+                }
             }
             else -> null
         }
@@ -168,35 +168,37 @@ private fun loadDirectCover(context: Context, imageUrl: String, maxSizePx: Int):
         AppLogger.w(COVER_LOG_TAG, "Cover load failed ${coverLogSource(imageUrl)} stage=direct error=${exception.javaClass.simpleName}")
         null
     }
-    if (image != null) {
-        CoverArtMemoryCache.put(cacheKey, image)
-    } else {
+    if (image == null) {
         if (uri.scheme == "http" || uri.scheme == "https") {
             AppLogger.w(COVER_LOG_TAG, "All cover URLs failed ${coverLogSource(imageUrl)} stage=remote attempts=${requestUrls.size}")
         } else {
             AppLogger.w(COVER_LOG_TAG, "Cover decode failed ${coverLogSource(imageUrl)} stage=direct")
         }
-        CoverArtMemoryCache.markFailed(cacheKey)
     }
     return image
 }
 
-private fun loadCachedRemoteCover(context: Context, imageUrl: String, maxSizePx: Int): ImageBitmap? {
-    val cached = AndroidResourceCache.cachedImage(context, imageUrl)
+private fun loadCachedRemoteCover(
+    context: Context,
+    diskCacheKey: String,
+    requestUrl: String,
+    maxSizePx: Int,
+): ImageBitmap? {
+    val cached = AndroidResourceCache.cachedImage(context, diskCacheKey, requestUrl)
     if (cached != null && cached.exists() && cached.length() > 0L) {
         val decoded = try {
             decodeSampledFile(cached, maxSizePx)?.asImageBitmap()
         } catch (exception: Exception) {
-            AppLogger.w(COVER_LOG_TAG, "Cover decode failed ${coverLogSource(imageUrl)} stage=disk-cache error=${exception.javaClass.simpleName}")
+            AppLogger.w(COVER_LOG_TAG, "Cover decode failed ${coverLogSource(requestUrl)} stage=disk-cache error=${exception.javaClass.simpleName}")
             null
         }
         if (decoded != null) return decoded
-        AppLogger.w(COVER_LOG_TAG, "Cover decode failed ${coverLogSource(imageUrl)} stage=disk-cache bytes=${cached.length()}")
+        AppLogger.w(COVER_LOG_TAG, "Cover decode failed ${coverLogSource(requestUrl)} stage=disk-cache bytes=${cached.length()}")
         if (!cached.delete()) {
-            AppLogger.w(COVER_LOG_TAG, "Invalid cover cache removal failed ${coverLogSource(imageUrl)} stage=disk-cache")
+            AppLogger.w(COVER_LOG_TAG, "Invalid cover cache removal failed ${coverLogSource(requestUrl)} stage=disk-cache")
         }
     }
-    return loadRemoteCoverWithoutDiskCache(imageUrl, maxSizePx)
+    return loadRemoteCoverWithoutDiskCache(requestUrl, maxSizePx)
 }
 
 private fun loadEmbeddedCover(context: Context, imageUrl: String, maxSizePx: Int): ImageBitmap? {
@@ -301,25 +303,9 @@ private fun BitmapFactory.Options.inSampleSize(maxSizePx: Int): Int {
     return sampleSize
 }
 
-private object CoverArtMemoryCache {
-    private val images = object : LruCache<String, ImageBitmap>(MEMORY_CACHE_BYTES) {
-        override fun sizeOf(key: String, value: ImageBitmap): Int {
-            return (value.width.toLong() * value.height.toLong() * 4L)
-                .coerceAtMost(Int.MAX_VALUE.toLong())
-                .toInt()
-        }
-    }
+private object CoverArtFailureCache {
     private val failed = object : LruCache<String, Long>(FAILED_CACHE_ENTRIES) {
         override fun sizeOf(key: String, value: Long): Int = 1
-    }
-
-    @Synchronized
-    fun get(key: String): ImageBitmap? = images.get(key)
-
-    @Synchronized
-    fun put(key: String, image: ImageBitmap) {
-        failed.remove(key)
-        images.put(key, image)
     }
 
     @Synchronized

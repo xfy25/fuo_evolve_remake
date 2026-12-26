@@ -83,20 +83,25 @@ actual fun PlatformCoverArt(
 @Composable
 internal actual fun rememberPlatformCoverImage(imageUrl: String?, maxSizePx: Int): ImageBitmap? {
     val normalizedSizePx = normalizedCoverImageTargetSizePx(maxSizePx)
-    val requestKey = imageUrl?.let { coverImageCacheKey(it, normalizedSizePx) }
-    var image by remember(requestKey) { mutableStateOf<ImageBitmap?>(null) }
+    val url = imageUrl?.takeIf { it.isNotBlank() }
+    val requestKey = url?.let(::coverImageSourceKey)
+    var image by remember(requestKey) {
+        mutableStateOf<ImageBitmap?>(requestKey?.let { PlatformCoverImageCache.peek(it, normalizedSizePx) })
+    }
     DisposableEffect(requestKey) {
         onDispose {
             requestKey?.let(PlatformCoverImageCache::evictAsync)
         }
     }
-    LaunchedEffect(requestKey) {
-        image = imageUrl?.takeIf { it.isNotBlank() }?.let { url ->
-            runCatching {
-                PlatformCoverImageCache.getOrLoad(requireNotNull(requestKey)) {
-                    loadDesktopCover(url, normalizedSizePx)
-                }
-            }.getOrNull()
+    LaunchedEffect(requestKey, normalizedSizePx) {
+        if (url == null || requestKey == null) return@LaunchedEffect
+        val loaded = runCatching {
+            PlatformCoverImageCache.getOrLoad(requestKey, normalizedSizePx) {
+                loadDesktopCover(url, normalizedSizePx)
+            }
+        }.getOrNull()
+        if (loaded != null) {
+            image = loaded
         }
     }
     return image
@@ -116,9 +121,10 @@ private suspend fun loadDesktopCover(imageUrl: String, maxSizePx: Int): ImageBit
     val bytes = if (resolvedUrl.startsWith("file:")) {
         Files.readAllBytes(Paths.get(URI(resolvedUrl)))
     } else {
-        coverImageRequestUrls(resolvedUrl, maxSizePx).firstNotNullOfOrNull { requestUrl ->
+        val diskCacheKey = coverImageDiskCacheKey(resolvedUrl, maxSizePx)
+        coverImageRequestUrls(resolvedUrl, coverImageSizeBucketPx(maxSizePx)).firstNotNullOfOrNull { requestUrl ->
             runCatching {
-                DesktopResourceCache.cachedRemoteImage(requestUrl)
+                DesktopResourceCache.cachedRemoteImage(requestUrl, diskCacheKey)
                     ?.let(Files::readAllBytes)
                     ?: URL(requestUrl).openStream().use { it.readBytes() }
             }.getOrNull()

@@ -86,15 +86,20 @@ actual fun PlatformCoverArt(
 @Composable
 internal actual fun rememberPlatformCoverImage(imageUrl: String?, maxSizePx: Int): ImageBitmap? {
     val normalizedSizePx = normalizedCoverImageTargetSizePx(maxSizePx)
-    val requestKey = imageUrl?.let { coverImageCacheKey(it, normalizedSizePx) }
-    var image by remember(requestKey) { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(requestKey) {
-        image = imageUrl?.takeIf { it.isNotBlank() }?.let {
-            runCatching {
-                PlatformCoverImageCache.getOrLoad(requireNotNull(requestKey)) {
-                    loadImage(it, normalizedSizePx)
-                }
-            }.getOrNull()
+    val url = imageUrl?.takeIf { it.isNotBlank() }
+    val requestKey = url?.let(::coverImageSourceKey)
+    var image by remember(requestKey) {
+        mutableStateOf<ImageBitmap?>(requestKey?.let { PlatformCoverImageCache.peek(it, normalizedSizePx) })
+    }
+    LaunchedEffect(requestKey, normalizedSizePx) {
+        if (url == null || requestKey == null) return@LaunchedEffect
+        val loaded = runCatching {
+            PlatformCoverImageCache.getOrLoad(requestKey, normalizedSizePx) {
+                loadImage(url, normalizedSizePx)
+            }
+        }.getOrNull()
+        if (loaded != null) {
+            image = loaded
         }
     }
     return image

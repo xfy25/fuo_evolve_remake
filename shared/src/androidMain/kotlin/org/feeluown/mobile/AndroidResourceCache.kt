@@ -72,14 +72,14 @@ object AndroidResourceCache {
         rootDir(context).mkdirs()
     }
 
-    fun cachedImage(context: Context, imageUrl: String): File? {
-        val uri = Uri.parse(imageUrl)
+    fun cachedImage(context: Context, cacheKey: String, downloadUrl: String = cacheKey): File? {
+        val uri = Uri.parse(downloadUrl)
         if (uri.scheme !in setOf("http", "https")) return null
         val host = uri.host.orEmpty().ifBlank { "unknown" }
         // Image URLs are public CDN paths; the path is the only way to tell a
         // malformed/expired URL apart from a transport failure.
         val path = uri.encodedPath.orEmpty()
-        val target = File(imageDir(context).apply { mkdirs() }, "${sha256(imageUrl)}$IMAGE_EXTENSION")
+        val target = File(imageDir(context).apply { mkdirs() }, "${sha256(cacheKey)}$IMAGE_EXTENSION")
         if (target.exists() && target.length() > 0L) {
             target.setLastModified(System.currentTimeMillis())
             return target
@@ -90,7 +90,7 @@ object AndroidResourceCache {
         }
         val temp = File(target.parentFile, "${target.name}.tmp")
         return try {
-            val connection = URL(imageUrl).openConnection().apply {
+            val connection = URL(downloadUrl).openConnection().apply {
                 connectTimeout = 15_000
                 readTimeout = 20_000
             }

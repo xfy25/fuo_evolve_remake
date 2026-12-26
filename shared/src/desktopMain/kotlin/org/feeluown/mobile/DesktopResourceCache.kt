@@ -51,10 +51,10 @@ internal object DesktopResourceCache : ResourceCacheStorage {
         }
     }
 
-    fun cachedRemoteImage(url: String): Path? = synchronized(lock) {
+    fun cachedRemoteImage(url: String, cacheKey: String = url): Path? = synchronized(lock) {
         if (!isHttpUrl(url) || imageLimitBytes <= 0L) return null
         Files.createDirectories(imageDirectory)
-        val target = imageDirectory.resolve("${sha256(url)}.img")
+        val target = imageDirectory.resolve("${sha256(cacheKey)}.img")
         if (Files.isRegularFile(target) && Files.size(target) > 0L) {
             Files.setLastModifiedTime(target, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()))
             return target
